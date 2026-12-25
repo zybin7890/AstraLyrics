@@ -138,6 +138,11 @@ QList<SpotifyItem> SpotifyCache::read(Shelf key) {
                        item.value("duration").toInteger()});
         const auto albumUri=item.value("albumUri").toString();
         if (spotify_data::validUri(albumUri,"album")) result.last().albumUri=albumUri;
+        for (const auto &entry:item.value("artists").toArray()) {
+            const auto artist=entry.toObject();
+            const auto name=artist.value("name").toString(), uri=artist.value("uri").toString();
+            if (!name.isEmpty() && spotify_data::validUri(uri,"artist")) result.last().artists.append({name,uri});
+        }
         result.last().playable=item.value("playable").toBool(true);
         if (result.size()>=20) break;
     }
@@ -148,7 +153,10 @@ void SpotifyCache::write(Shelf key,const QList<SpotifyItem> &items) {
     if (name.isEmpty() || !QDir().mkpath(location())) return;
     QJsonArray array;
     for (const auto &item:items) {
+        QJsonArray artists;
+        for (const auto &artist:item.artists) artists.append(QJsonObject{{"name",artist.name},{"uri",artist.uri}});
         array.append(QJsonObject{{"uri",item.uri},{"title",item.title},{"artist",item.artist},
+            {"artists",artists},
             {"album",item.album},{"image",item.imageUrl},{"duration",item.duration},
             {"albumUri",item.albumUri},{"playable",item.playable}});
         if (array.size()>=20) break;

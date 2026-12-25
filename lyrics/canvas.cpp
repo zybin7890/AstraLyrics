@@ -15,6 +15,11 @@
 
 namespace Lyrics {
 namespace {
+struct Glow {
+    int from = -1;
+    QImage mask;
+};
+
 struct Typeset {
     std::unique_ptr<QTextLayout> layout;
     qreal height = 0;
@@ -56,14 +61,29 @@ struct Typeset {
         }
     }
 
-    void draw(QPainter &p, QPointF pos, const QColor &color) const
+    // Fade against the viewport after scale/scroll, never against a line's own box.
+    static QPen ink(const QPainter &p, QColor color, int viewport)
+    {
+        if (!viewport) return QPen(color);
+        const auto &t=p.worldTransform();
+        QLinearGradient fade(0,-t.dy()/t.m22(),0,(viewport-t.dy())/t.m22());
+        const double edge=qMin(80./viewport,.17);
+        fade.setColorAt(0,white(0));
+        fade.setColorAt(edge,color);
+        fade.setColorAt(1.-edge,color);
+        fade.setColorAt(1,white(0));
+        return QPen(fade,1);
+    }
+
+    void draw(QPainter &p, QPointF pos, const QColor &color, int viewport=0) const
     {
         if (!layout) return;
-        p.setPen(color);
+        p.setPen(ink(p,color,viewport));
         layout->draw(&p,pos);
     }
 
-    void reveal(QPainter &p, QPointF pos, const Line &lyric, qint64 time, bool animate) const
+    void reveal(QPainter &p, QPointF pos, const Line &lyric, qint64 time,
+                const Style &look, int viewport, Glow &glow) const
     {
         if (!layout) return;
         const auto cursor = lyric.progress(time);
@@ -72,14 +92,29 @@ struct Typeset {
         });
         const Word *word = wordIt == lyric.words.cbegin() ? nullptr : &*std::prev(wordIt);
         const double elapsed = word ? lyric_fraction(time, word->start, word->end) : 0;
-        const double rise = animate && word ? std::sin(elapsed * 3.14159265) : 0.;
+        const double wave = look.animate && word ? std::sin(elapsed * 3.14159265) : 0.;
+        const double rise = wave*wave*(3.-2.*wave);
         const double sustain = word ? qBound(0., (word->end-word->start-360.)/650.,1.) : 0.;
+        const auto pending = white(look.theater ? .73 : .56);
+        const int at=qBound(0,qFloor(cursor),int(lyric.text.size())-1);
+        const auto part=viewport ? layout->lineForTextPosition(at) : QTextLine{};
         for (int i=0;i<layout->lineCount();++i) {
             const auto line = layout->lineAt(i);
             const int begin = line.textStart();
             const int end = begin + line.textLength();
+            if (part.isValid() && i!=part.lineNumber()) {
+                // The document has one timestamped verse, even across screenfuls.
+                // Keep only the current visual line at full strength.
+                const int gap=part.lineNumber()-i;
+                double dim=qAbs(gap)==1 ? (gap>0?.45:.51) : qAbs(gap)==2 ? .32 : .21;
+                if (gap==1 && look.animate)
+                    dim=std::lerp(1.,dim,lyric_ease((cursor-part.textStart())*3.));
+                p.setPen(ink(p,white(dim),viewport));
+                line.draw(&p,pos);
+                continue;
+            }
             if (cursor <= begin) {
-                p.setPen(white(.52));
+                p.setPen(pending);
                 line.draw(&p,pos);
                 continue;
             }
@@ -100,16 +135,18 @@ struct Typeset {
             const QPointF a(x + (rtl ? feather : -feather),0), b(x + (rtl ? -feather : feather),0);
             QLinearGradient blend(a,b);
             blend.setColorAt(0, Qt::white);
-            blend.setColorAt(1, white(.52));
+            blend.setColorAt(1, pending);
             p.setPen(QPen(QBrush(blend),1));
-            if (!word || !animate || rise < .02) {
+            if (!word || rise < .005) {
                 line.draw(&p,pos);
                 continue;
             }
             const qreal start = line.cursorToX(qMax(begin,word->from));
             const qreal stop = line.cursorToX(qMin(end,word->from + word->count));
-            const qreal lift=rise*layout->font().pixelSize()*(.048+.049*sustain);
-            const QRectF span(pos.x() + qMin(start,stop),pos.y()+line.y()-lift-3,std::abs(stop-start),line.height()+lift+6);
+            const auto em=layout->font().pixelSize();
+            const qreal lift=rise*em*(.035+.055*sustain);
+            const QRectF span(pos.x()+qMin(start,stop),pos.y()+line.y()-3,std::abs(stop-start),line.height()+6);
+            if (span.width()<1) { line.draw(&p,pos); continue; }
             p.save();
             const auto area = QRectF(pos.x()+line.x()-5,span.top(),line.width()+10,span.height());
             QPainterPath cutout;
@@ -120,19 +157,39 @@ struct Typeset {
             line.draw(&p,pos);
             p.restore();
             p.save();
-            p.setClipRect(span,Qt::IntersectClip);
-            QPointF raised = pos - QPointF(0,lift);
-            if (sustain*rise > .04) {
-                p.save();
-                p.setPen(white(.065*sustain*rise));
-                const auto radius=layout->font().pixelSize()*.075;
-                for (int j=0;j<8;++j) {
-                    const auto angle = j*3.14159265/4;
-                    line.draw(&p,raised+QPointF(std::sin(angle)*radius,std::cos(angle)*radius));
+            const double strength=sustain*rise;
+            const double scale=1.+strength*qMin(.045,em*.055/span.width());
+            p.translate(span.center()-QPointF(0,lift));
+            p.scale(scale,scale);
+            p.translate(-span.center());
+            if (strength>.01) {
+                // Filter a padded glyph mask once per held word. Only its source
+                // is clipped to the word; the halo extends past the glyph bounds.
+                const int pad=qCeil(em*.36);
+                const auto bounds=span.adjusted(-pad,-pad,pad,pad);
+                const int from=qMax(begin,word->from);
+                if (glow.from!=from) {
+                    QImage ink(qCeil(bounds.width()),qCeil(bounds.height()),QImage::Format_ARGB32_Premultiplied);
+                    ink.fill(Qt::transparent);
+                    QPainter mask(&ink);
+                    mask.translate(-bounds.topLeft());
+                    mask.setClipRect(span);
+                    mask.setPen(Qt::white);
+                    line.draw(&mask,pos);
+                    mask.end();
+                    const double radius=qMax(3.,em*.17);
+                    glow.mask=ink.scaled(qCeil(ink.width()/radius),qCeil(ink.height()/radius),
+                                         Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
+                    glow.from=from;
                 }
+                p.save();
+                p.setRenderHint(QPainter::SmoothPixmapTransform);
+                p.setOpacity(p.opacity()*.62*strength);
+                p.drawImage(bounds,glow.mask);
                 p.restore();
             }
-            line.draw(&p,raised);
+            p.setClipRect(span,Qt::IntersectClip);
+            line.draw(&p,pos);
             p.restore();
         }
     }
@@ -141,6 +198,8 @@ struct Typeset {
 
 struct Canvas::Row {
     Typeset main, translation, phonetic;
+    Glow glow;
+    int ordinal = 0;
     double top = 0, height = 0;
     Qt::Alignment align = Qt::AlignLeft;
     bool hidden = false;
@@ -213,12 +272,14 @@ void Canvas::resetLayout()
     const int size = docked ? qBound(16,qRound(look.size*.54),34)
                             : qBound(17, qRound(look.size * qBound(.74, width() / 490., 1.15)), 80);
     double y=0;
+    int ordinal=0;
     rows.reserve(doc.lines.size());
     for (const auto &lyric : doc.lines) {
         auto item = std::make_unique<Row>();
         item->top = y;
         item->hidden = lyric.harmony && !look.showHarmony;
         if (!item->hidden) {
+            item->ordinal=ordinal++;
             const int mainSize = qRound(size * (lyric.harmony ? .7 : 1.));
             const auto family = look.family;
             item->align = look.alignment == 1 ? Qt::AlignHCenter :
@@ -372,7 +433,7 @@ void Canvas::paintRow(QPainter &p, int i, const QRectF &box, qint64 now)
     if (current && active && oldFocus != focused) emphasis = motionAt(i);
     if (!play.document().timed) emphasis = .72;
     if (hover) emphasis = qMax(.75,emphasis);
-    double opacity = look.theater ? .67 : (line.start > now ? .46 : .38);
+    double opacity = look.theater ? (line.start>now?.74:.67) : (line.start > now ? .46 : .38);
     if (manual) opacity = .76;
     const double scale = look.theater ? 1 : .945 + .055*emphasis;
     p.save();
@@ -388,8 +449,17 @@ void Canvas::paintRow(QPainter &p, int i, const QRectF &box, qint64 now)
     p.scale(scale,scale);
     p.translate(-origin,-row.height*.5);
     QPointF pos(27,0);
+    auto blurAt=[&](int index) {
+        const int distance=qAbs(row.ordinal-(index>=0?rows[index]->ordinal:-1));
+        return distance<=1 ? 0. : distance==2 ? .78 : 1.;
+    };
+    const double softness=immersive ? std::lerp(blurAt(oldFocus),blurAt(focused),motionAt(i)) : 0.;
+    if (immersive && !manual && line.start>now) opacity+=.06*(1.-softness);
+    const double edge=qMin(80.,height()*.17);
+    const bool atEdge=box.top()<edge || box.bottom()>height()-edge;
+    const int viewport=immersive && atEdge && !manual && !hover && !active ? height() : 0;
     if (immersive && play.document().timed && !manual && !hover && !active &&
-        !line.text.isEmpty() && row.height<height() && emphasis<.995) {
+        !line.text.isEmpty() && row.height<height() && softness>.005) {
         // Render once at layout scale, then filter into a small, bounded cache.
         // The currently sung text always uses native-resolution glyphs.
         if (!softRows.contains(i)) {
@@ -411,8 +481,7 @@ void Canvas::paintRow(QPainter &p, int i, const QRectF &box, qint64 now)
         }
         if (const auto *base=softRows.object(i)) {
             QImage texture=*base;
-            const qreal edge=qMin(80.,height()*.17);
-            if (box.top()<edge || box.bottom()>height()-edge) {
+            if (atEdge) {
                 const qreal factor=texture.height()/(row.height*scale);
                 QLinearGradient mask(0,texture.height()/2.-middle*factor,
                                      0,texture.height()/2.+(height()-middle)*factor);
@@ -424,7 +493,6 @@ void Canvas::paintRow(QPainter &p, int i, const QRectF &box, qint64 now)
                 shade.setCompositionMode(QPainter::CompositionMode_DestinationIn);
                 shade.fillRect(texture.rect(),mask);
             }
-            const qreal softness=qBound(.0,(std::abs(middle-centerY)/height()-.07)*3.5,1.)*(1.-emphasis);
             p.setRenderHint(QPainter::SmoothPixmapTransform);
             p.setOpacity(fade*opacity*softness);
             p.drawImage(QRectF(0,0,width(),row.height),texture);
@@ -442,21 +510,19 @@ void Canvas::paintRow(QPainter &p, int i, const QRectF &box, qint64 now)
             p.drawEllipse(QPointF(left+18*k,row.height*.5),radius,radius);
         }
     } else if (active && look.words && !line.words.isEmpty()) {
-        row.main.reveal(p,pos,line,now,look.animate);
+        row.main.reveal(p,pos,line,now,look,immersive && row.height>height()*.8 ? height() : 0,row.glow);
     } else {
-        QColor mode = white(opacity+(1.-opacity)*emphasis);
-        if (look.theater && line.start>now && !manual && !hover) mode = alpha(QColor("#080c12"),.8);
-        row.main.draw(p,pos,mode);
+        row.main.draw(p,pos,white(opacity+(1.-opacity)*emphasis),viewport);
     }
     pos.ry() += row.main.height;
     if (row.phonetic.layout) {
         pos.ry() += 3;
-        row.phonetic.draw(p,pos,white(.32+.42*emphasis));
+        row.phonetic.draw(p,pos,white(look.theater ? .69+.16*emphasis : .32+.42*emphasis),viewport);
         pos.ry() += row.phonetic.height;
     }
     if (row.translation.layout) {
         pos.ry() += 4;
-        row.translation.draw(p,pos,white((look.theater?.50:.35)+.43*emphasis));
+        row.translation.draw(p,pos,white(look.theater ? .71+.21*emphasis : .35+.43*emphasis),viewport);
     }
     p.restore();
 }

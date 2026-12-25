@@ -304,6 +304,222 @@ private slots:
         QCOMPARE(library->page(),Library::Page::Home);
         QVERIFY(!api->connected() && !main->transport().connection().isEnabled());
     }
+    void artistsAndLibrary()
+    {
+        auto original=std::move(main);
+        const auto restore=qScopeGuard([&]{main=std::move(original);});
+        main=std::make_unique<Window>(temporary.filePath("artists.ini"));
+        main->resize(1150,754);
+        main->show();
+        main->activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(main.get()));
+        auto *api=main->transport().connection().spotify();
+        auto *library=main->findChild<Library *>();
+        auto *rows=main->findChild<QListWidget *>("libraryResults");
+        auto *scope=main->findChild<QComboBox *>("searchScope");
+        auto *field=main->findChild<QLineEdit *>("searchQuery");
+        auto *title=main->findChild<QLabel *>("libraryTitle");
+        auto *status=main->findChild<QLabel *>("libraryStatus");
+        QVERIFY(api && library && rows && scope && field && title && status);
+        QVERIFY(!api->connected() && !main->transport().connection().isEnabled());
+        click("savedAlbums");
+        QCOMPARE(library->page(),Library::Page::SavedAlbums);
+        QVERIFY(component("resultsAccount")->isVisible());
+        QVERIFY(!component("openResult")->isVisible());
+        snapshot(*main,"23-albums-offline");
+        click("back");
+        // Inject view state only. The actual client has no access token and never sends a request.
+        api->connectionChanged(true);
+        const QStringList artists={"北岬乐队","North Pier","向北飞行","潮汐实验室","April Maps","月光车站","梧桐","灯塔计划","Sea Glass","群岛"};
+        const QStringList albums={"沿海公路","抵达之前","银色潮汐","入海口","北纬三十度","星图","远行的岛","时差","留给夏天的信","夜航"};
+        QHash<QString,QImage> art;
+        SpotifyPage people,records,music;
+        auto key=[](int n){return QString::number(n).rightJustified(22,'0');};
+        const auto primary="spotify:artist:"+key(1);
+        const auto guest="spotify:artist:"+key(2);
+        for (int i=0;i<10;++i) {
+            const QString photo="fixture:portrait"+key(i+1), image="fixture:album"+key(i+1);
+            QImage avatar(300,300,QImage::Format_RGB32);
+            QPainter p(&avatar);
+            p.setRenderHint(QPainter::Antialiasing);
+            const int hue=(i*39+183)%360;
+            QLinearGradient gradient(0,12,235,298);
+            gradient.setColorAt(0,QColor::fromHsv(hue,124,200));
+            gradient.setColorAt(1,QColor::fromHsv((hue+60)%360,150,90));
+            p.fillRect(avatar.rect(),gradient);
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor::fromHsv((hue+35)%360,80,238));
+            p.drawEllipse(75,48,150,150);
+            p.drawEllipse(10,176,280,280);
+            p.end();
+            art.insert(photo,avatar);
+            QImage cover(360,360,QImage::Format_RGB32);
+            p.begin(&cover);
+            p.setRenderHint(QPainter::Antialiasing);
+            QLinearGradient sky(0,0,0,360);
+            sky.setColorAt(0,QColor::fromHsv((i*53+192)%360,170,125));
+            sky.setColorAt(.72,QColor::fromHsv((i*35+23)%360,98,244));
+            sky.setColorAt(1,QColor::fromHsv((i*49+132)%360,162,95));
+            p.fillRect(cover.rect(),sky);
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(250,230,167,220));
+            const int size=40+(i*31)%100;
+            p.drawEllipse(72+(i*125)%140,62+(i*42)%116,size,size);
+            for (int k=0;k<5;++k) {
+                p.setBrush(QColor(13,30,47,91+k*20));
+                p.drawEllipse((i*97+k*267)%435-372,172+k*35,630,370);
+            }
+            p.end();
+            art.insert(image,i==0?Playback::sampleCover():cover);
+            people.items<<SpotifyItem{artists[i],{},{},"spotify:artist:"+key(i+1),photo};
+            SpotifyItem album{albums[i],artists[0],{},"spotify:album:"+key(i+1),image};
+            album.artists={{artists[0],primary}};
+            album.releaseDate=QString::number(2026-i/2);
+            album.albumType=i%3==1?"single":"album";
+            album.trackCount=i%3==1?2:10+i;
+            records.items<<album;
+            SpotifyItem song{albums[i],artists[0],albums[0],"spotify:track:"+key(i+1),image,154000+i*4620};
+            song.artists=album.artists;
+            song.albumUri=album.uri;
+            if (i==1) {song.artist+=", "+artists[1];song.artists.append({artists[1],guest});}
+            music.items<<song;
+        }
+        people.total=10;
+        records.total=18;
+        records.nextOffset=10;
+        music.total=10;
+        auto loadArtwork=[&]{
+            for (auto it=art.cbegin();it!=art.cend();++it) api->coverReady(it.key(),it.value());
+            QCoreApplication::processEvents();
+        };
+        auto deliver=[&](const SpotifyPage &page){
+            api->pageReady(page);
+            loadArtwork();
+            QEvent leave(QEvent::Leave);
+            QCoreApplication::sendEvent(rows->viewport(),&leave);
+        };
+        auto browse=[&](const QString &name){
+            const QSignalBlocker offline(api);
+            click(name);
+        };
+        click("nav1");
+        scope->setCurrentIndex(3);
+        QVERIFY(scope->currentText().contains("艺人"));
+        field->setText("北");
+        browse("searchSubmit");
+        deliver(people);
+        QCOMPARE(rows->count(),10);
+        QCOMPARE(rows->viewMode(),QListView::IconMode);
+        QVERIFY(!component("addToQueue")->isVisible());
+        QVERIFY(!component("showArtist")->isVisible());
+        snapshot(*main,"24-artist-search");
+        rows->setFocus();
+        QTest::keyClick(rows,Qt::Key_Right);
+        QCOMPARE(rows->currentRow(),1);
+        QTest::keyClick(rows,Qt::Key_Left);
+        {
+            const QSignalBlocker offline(api);
+            QTest::keyClick(rows,Qt::Key_Return);
+        }
+        QCOMPARE(library->page(),Library::Page::Artist);
+        deliver(records);
+        QVERIFY(component("collectionLink")->isVisible());
+        QCOMPARE(title->text(),artists[0]);
+        QVERIFY(!component("playCollection")->isVisible());
+        QVERIFY(status->text().contains("18"));
+        api->artistReady(people.items[1]);
+        QCOMPARE(title->text(),artists[0]);
+        snapshot(*main,"25-artist");
+        browse("nextPage");
+        deliver({records.items.sliced(2),-1,18});
+        QVERIFY(status->text().contains("第 2 页"));
+        browse("previousPage");
+        deliver(records);
+        QVERIFY(status->text().contains("第 1 页"));
+        browse("releaseGroup2");
+        deliver({{records.items[1],records.items[4],records.items[7]},-1,3});
+        QVERIFY(status->text().contains("单曲"));
+        rows->setCurrentRow(1);
+        browse("openResult");
+        QCOMPARE(library->page(),Library::Page::Album);
+        QCOMPARE(title->text(),albums[4]);
+        deliver(music);
+        QCOMPARE(rows->viewMode(),QListView::ListMode);
+        QVERIFY(component("showArtist")->isVisible());
+        QCOMPARE(rows->currentRow(),0);
+        click("back");
+        QCOMPARE(library->page(),Library::Page::Artist);
+        QCOMPARE(rows->currentRow(),1);
+        QCOMPARE(rows->count(),3);
+        QVERIFY(main->findChild<QPushButton *>("releaseGroup2")->isChecked());
+        click("back");
+        QCOMPARE(library->page(),Library::Page::Search);
+        QCOMPARE(scope->currentIndex(),3);
+        QCOMPARE(field->text(),QString("北"));
+        browse("savedAlbums");
+        deliver({records.items,-1,10});
+        QCOMPARE(library->page(),Library::Page::SavedAlbums);
+        QVERIFY(component("showArtist")->isVisible());
+        snapshot(*main,"26-saved-albums");
+        const auto card=rows->visualItemRect(rows->item(0));
+        QVERIFY(card.width()>100 && rows->viewport()->rect().contains(card.center()));
+        {
+            const QSignalBlocker offline(api);
+            QTest::mouseClick(rows->viewport(),Qt::LeftButton,Qt::NoModifier,card.bottomLeft()+QPoint(25,-37));
+        }
+        QCOMPARE(library->page(),Library::Page::Artist);
+        api->artistReady(people.items[0]);
+        deliver(records);
+        main->resize(390,570);
+        QCoreApplication::processEvents();
+        QCOMPARE(rows->viewMode(),QListView::ListMode);
+        QVERIFY(rows->viewport()->rect().contains(rows->visualItemRect(rows->item(0))));
+        QVERIFY(rows->visualItemRect(rows->item(1)).right()<rows->viewport()->width());
+        QVERIFY(component("releaseGroup4")->isVisible());
+        snapshot(*main,"27-artist-narrow");
+        browse("openResult");
+        deliver(music);
+        rows->setCurrentRow(1);
+        bool chosen=false;
+        QTimer::singleShot(65,this,[&]{
+            auto *menu=qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            if (!menu) return;
+            const auto cleanup=qScopeGuard([menu]{menu->close();});
+            QCOMPARE(menu->actions().size(),2);
+            menu->setActiveAction(menu->actions().at(1));
+            QTest::keyClick(menu,Qt::Key_Return);
+            chosen=true;
+        });
+        browse("showArtist");
+        QVERIFY(chosen);
+        QCOMPARE(title->text(),artists[1]);
+        deliver({records.items.mid(0,2),-1,2});
+        main->resize(1150,754);
+        QCoreApplication::processEvents();
+        MediaTrack now;
+        now.available=true;
+        now.title=albums[0];
+        now.artist=artists[0];
+        now.artists={{artists[0],primary}};
+        now.source="Spotify test";
+        main->transport().connection().updated(now);
+        {
+            const QSignalBlocker offline(api);
+            QTest::mouseClick(main.get(),Qt::LeftButton,Qt::NoModifier,QPoint(108,main->height()-34));
+        }
+        QCOMPARE(library->page(),Library::Page::Artist);
+        QCOMPARE(title->text(),artists[0]);
+        deliver(records);
+        api->connectionChanged(false);
+        QCOMPARE(rows->count(),0);
+        QVERIFY(!component("collectionLink")->isVisible());
+        QVERIFY(component("resultsAccount")->isVisible());
+        api->artistReady(people.items.first());
+        QVERIFY(title->text()!=artists[0]);
+        click("back");
+        QCOMPARE(library->page(),Library::Page::Home);
+        QVERIFY(!api->connected() && !main->transport().connection().isEnabled());
+    }
     void followAndSidebar()
     {
         auto &play=main->transport();

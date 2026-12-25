@@ -27,6 +27,12 @@ Astra Lyrics 是独立客户端。Spotify 为 Spotify AB 的商标。软件包�
 
 <p><img src="docs/queue.png" width="54%" alt="播放队列示例"> <img src="docs/soloist.png" width="42%" alt="本机 Soloist 配置"></p>
 
+## 查看艺人和唱片
+
+点击艺人名，或在搜索框中选择“Spotify 艺人”，即可浏览专辑、单曲和 EP。按 Alt+← 返回原来的筛选和页码。在左侧打开“收藏的专辑”，按 F5 刷新。
+
+<p><img src="docs/artist.png" width="49%" alt="艺人唱片筛选"> <img src="docs/albums.png" width="49%" alt="收藏的专辑"></p>
+
 ## 安装
 
 Windows 11 x64 可选当前用户安装包或便携 ZIP。便携版请完整解压后再打开 `AstraLyrics.exe`。发行包未做代码签名，可按同一版本的 `SHA256SUMS.txt` 核对文件。
@@ -34,7 +40,7 @@ Windows 11 x64 可选当前用户安装包或便携 ZIP。便携版请完整解�
 Debian 13 amd64 下载 DEB 后，在下载目录运行以下命令。
 
 ```sh
-sudo apt install ./astralyrics_1.1.0_amd64.deb
+sudo apt install ./astralyrics_1.2.0_amd64.deb
 ```
 
 ## 许可

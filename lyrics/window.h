@@ -4,6 +4,7 @@
 #include "library.h"
 #include <QSystemTrayIcon>
 #include <QShortcut>
+#include <QVariantAnimation>
 #include <array>
 #include <memory>
 
@@ -58,6 +59,10 @@ private:
     Atmosphere sky;
     QImage album;
     QTimer frames,fadeInfo,idle;
+    QVariantAnimation stripFade;
+    QList<Tool*> stripTools;
+    qreal stripOpacity = 1.;
+    bool nearStrip = false;
     QElapsedTimer elapsed;
     double phase = 0.;
     int tickNumber = 0;
@@ -79,7 +84,7 @@ private:
     std::array<Tool*,4> navigation;
     QList<Tool*> pins;
     Tool *menuTool,*minimize,*maximize,*closeTool,*account,*back,*home;
-    Tool *recent,*nowTool,*queueTool,*libraryToggle,*hidePanel,*expandPanel,*heart;
+    Tool *recent,*savedAlbums,*nowTool,*queueTool,*libraryToggle,*hidePanel,*expandPanel,*heart;
     Tool *prev,*toggle,*next,*mixTool,*repeatTool,*mute,*connectTool;
     Tool *caption,*apple,*fullscreen,*dots,*desktop,*island,*translate,*offset,*edit,*customize,*import,*share;
     TrackBar *seek,*loudness;
@@ -100,6 +105,8 @@ private:
     void restore();
     void refreshPins();
     void layoutUi();
+    void fadeStrip(bool show);
+    void setStripOpacity(qreal opacity);
     void refresh();
     void refreshCover();
     void applyLook();

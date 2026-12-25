@@ -35,7 +35,7 @@ QIcon actionIcon(const QString &name);
 
 class Atmosphere {
 public:
-    void setSource(const QImage &image, int theme);
+    void setSource(const QImage &image, int theme, bool forLyrics = false);
     void paint(QPainter &p, const QRect &area, double seconds, bool theater);
     QColor accent() const { return colors[3]; }
 private:
@@ -43,6 +43,7 @@ private:
     QImage mesh;
     qint64 previous = -1;
     bool flat = false;
+    bool lyrics = false;
     void rebuild(double seconds, bool theater);
 };
 
@@ -54,6 +55,7 @@ public:
     void setHint(const QString &tip);
     QSize sizeHint() const override;
     int iconPixels;
+    qreal inkOpacity = 1.;
     bool primary = false, danger = false, compact = false, leftAlign = false, green = false;
     bool pill = false;
     void setShort(bool narrow);

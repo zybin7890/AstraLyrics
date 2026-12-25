@@ -3,12 +3,18 @@
 #include <QList>
 #include <memory>
 
+enum class SpotifySearch { Track, Album, Artist };
+enum class SpotifyReleases { All, Albums, Singles, Compilations, Features };
+
 struct SpotifyItem {
     QString title, artist, album, uri, imageUrl;
     qint64 duration = 0;
     QString albumUri;
     int position = -1; // Original position in a collection, including skipped entries.
     bool playable = true;
+    QList<SpotifyArtist> artists;
+    QString releaseDate,albumType;
+    int trackCount = -1;
 };
 struct SpotifyPage {
     QList<SpotifyItem> items;
@@ -33,7 +39,10 @@ public:
     void requestCover(const QString &url, int size=256);
     void saveTrack(const QString &uri, bool save);
     void checkSaved(const QString &uri);
-    void search(const QString &query, bool albums=false, int offset=0);
+    void search(const QString &query, SpotifySearch type=SpotifySearch::Track, int offset=0);
+    void artistAlbums(const QString &uri, SpotifyReleases group, int offset=0);
+    void artistProfile(const QString &uri);
+    void savedAlbums(int offset=0);
     void likedTracks(int offset = 0);
     void playlists(int offset = 0);
     void playlistTracks(const QString &uri, int offset = 0);
@@ -57,6 +66,7 @@ signals:
     void soloistChanged(bool active);
     void queueChanged();
     void pageReady(const SpotifyPage &page);
+    void artistReady(const SpotifyItem &artist);
     void pageFailed(const QString &message);
     void enqueued(const QString &uri);
     void recentReady(const QList<SpotifyItem> &items);

@@ -296,8 +296,9 @@ void applyPalette()
     )"));
 }
 
-void Atmosphere::setSource(const QImage &img, int theme)
+void Atmosphere::setSource(const QImage &img, int theme, bool forLyrics)
 {
+    lyrics=forLyrics;
     colors = { QColor("#694539"), QColor("#193941"), QColor("#16252f"), QColor("#729994") };
     if (theme == 1) colors = {QColor("#236559"),QColor("#194341"),QColor("#0a202d"),QColor("#56bea0")};
     else if (theme == 2) colors = {QColor("#693961"),QColor("#442843"),QColor("#23233e"),QColor("#da8597")};
@@ -320,6 +321,10 @@ void Atmosphere::setSource(const QImage &img, int theme)
             return QColor::fromHslF(c.hslHueF(), qMin(.65f, c.hslSaturationF()*.78f), float(level)).toRgb();
         };
         colors = {tone(mix(vivid,light,.30),.34),tone(lower,.20),tone(dark,.105),tone(light,.57)};
+        if (lyrics) {
+            colors[1]=tone(lower,.28);
+            colors[2]=tone(dark,.13);
+        }
     }
     previous = -1;
 }
@@ -329,6 +334,8 @@ void Atmosphere::rebuild(double time, bool theater)
     mesh = QImage(144,96,QImage::Format_RGB32);
     const double ax = .22 + std::sin(time * .155)*.17, ay = .16 + std::cos(time*.17)*.11;
     const double bx = .94 + std::cos(time*.19)*.12, by = .61 + std::sin(time*.23)*.26;
+    const double cx = .43 + std::cos(time*.21)*.23, cy = .98 - std::sin(time*.16)*.18;
+    const double dx = .86 + std::sin(time*.22)*.23, dy = .04 + std::cos(time*.18)*.16;
     for (int y=0; y<mesh.height(); ++y) {
         const double v = double(y) / (mesh.height()-1);
         auto *dst = reinterpret_cast<QRgb *>(mesh.scanLine(y));
@@ -338,18 +345,32 @@ void Atmosphere::rebuild(double time, bool theater)
                 return std::exp(-r * ((u-cx)*(u-cx)*1.5 + (v-cy)*(v-cy)));
             };
             const double a = blob(ax, ay, 3.2);
-            const double b = blob(bx, by, 2.6);
+            const double b = blob(bx, by, lyrics ? 4.8 : 2.6);
             const double h = blob(ax+.08, ay-.10, 8.6);
+            const bool flowing=lyrics && !theater;
+            const double sea=flowing ? blob(cx,cy,7.2) : 0.;
+            const double sun=flowing ? blob(dx,dy,10.8) : 0.;
             const double fade = (1.0 - v*v*.30) * (theater ? .78 : 1.);
             const auto blend = [&](int c0,int c1,int c2,int c3) {
                 const double base = c2 + b * (c1 - c2);
                 double color = base + a * (c0 - base) + .5*h*(c3 - c0);
-            if (theater) color = .36*color + .64*c0 + 53;
+                if (theater) color = .36*color + .64*c0 + 35;
+                if (flowing) {
+                    color += sea*(1.34*c1-color)*.83;
+                    color += sun*(c3-color)*.52;
+                    color += .23*h*(c3-c0);
+                }
                 return qBound(0, int(color*fade+.5), 255);
             };
-            dst[x] = qRgb(blend(colors[0].red(),colors[1].red(),colors[2].red(),colors[3].red()),
-                          blend(colors[0].green(),colors[1].green(),colors[2].green(),colors[3].green()),
-                          blend(colors[0].blue(),colors[1].blue(),colors[2].blue(),colors[3].blue()));
+            const int r=blend(colors[0].red(),colors[1].red(),colors[2].red(),colors[3].red());
+            const int g=blend(colors[0].green(),colors[1].green(),colors[2].green(),colors[3].green());
+            const int blue=blend(colors[0].blue(),colors[1].blue(),colors[2].blue(),colors[3].blue());
+            // Limit bright cover colours behind the white text, retaining their hue.
+            // Use a gamma-2 estimate on the small mesh, not the full-size frame.
+            const double light=.2126*r*r+.7152*g*g+.0722*blue*blue;
+            const double limit=theater ? 82.-16.*v*v : 89.+41.*h;
+            const double gain=lyrics && light>limit*limit ? limit/std::sqrt(light) : 1.;
+            dst[x] = qRgb(qRound(r*gain),qRound(g*gain),qRound(blue*gain));
         }
     }
     flat = theater;
@@ -397,7 +418,7 @@ void Tool::paintEvent(QPaintEvent *)
     const bool textMode = !shortLabel && !text().isEmpty();
     const QRectF area = QRectF(rect()).adjusted(1,1,-1,-1);
     p.setPen(Qt::NoPen);
-    if (!isEnabled()) p.setOpacity(.38);
+    p.setOpacity(inkOpacity*(isEnabled()?1.:.38));
     QColor ink = white(hovered || isChecked() ? 1. : .85);
     if (green && isChecked()) ink = QColor("#32e37d");
     if (primary) {

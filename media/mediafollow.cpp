@@ -36,6 +36,7 @@ struct MediaFollow::Impl {
             if (selected.title==remote.title && selected.artist==remote.artist) {
                 if (selected.cover.isNull()) selected.cover=remote.cover;
                 if (selected.uri.isEmpty()) selected.uri=remote.uri;
+                if (selected.artists.isEmpty()) selected.artists=remote.artists;
             }
             emit owner.updated(selected);
         }

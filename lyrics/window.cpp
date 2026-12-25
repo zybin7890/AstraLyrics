@@ -1,8 +1,10 @@
 #include "window.h"
 #include <QActionGroup>
+#include <QAbstractItemView>
 #include <QApplication>
 #include <QClipboard>
 #include <QCloseEvent>
+#include <QComboBox>
 #include <QContextMenuEvent>
 #include <QDialog>
 #include <QDir>
@@ -23,6 +25,7 @@
 #include <QSignalBlocker>
 #include <QUrl>
 #include <QWindow>
+#include <algorithm>
 #ifdef Q_OS_WIN
 #  include <windows.h>
 #  include <dwmapi.h>
@@ -103,8 +106,23 @@ Window::Window(const QString &path)
     fadeInfo.setSingleShot(true);
     connect(&fadeInfo,&QTimer::timeout,toast,&QWidget::hide);
     idle.setSingleShot(true);
+    idle.setInterval(2800);
+    stripFade.setEasingCurve(QEasingCurve::InOutSine);
+    stripFade.setStartValue(0.);
+    stripFade.setEndValue(1.);
+    stripFade.setDuration(200);
+    connect(&stripFade,&QVariantAnimation::valueChanged,this,[this](const QVariant &v){
+        setStripOpacity(v.toReal());
+    });
     connect(&idle,&QTimer::timeout,this,[this]{
-        if (isFullScreen() && view==View::Apple && !QApplication::activePopupWidget()) {
+        if (view!=View::Apple) return;
+        if (nearStrip || QApplication::activePopupWidget() || QApplication::activeModalWidget() ||
+            std::any_of(stripTools.cbegin(),stripTools.cend(),[this](auto *b){return b==focusWidget() || b->isDown();})) {
+            idle.start();
+            return;
+        }
+        if (play.playing() && !stripRect.isEmpty()) fadeStrip(false);
+        if (isFullScreen() && !hideTools) {
             hideTools=true;
             layoutUi();
         }
@@ -291,6 +309,14 @@ void Window::setupControls()
     recent->setCheckable(true);
     recent->leftAlign=true;
     recent->setFont(textFont(15,QFont::DemiBold));
+    savedAlbums=tool("savedAlbums","disc-3",QStringLiteral("收藏的专辑"),QStringLiteral("收藏的专辑"),[this]{
+        if (view!=View::Home) showHome();
+        holdingHome=true;
+        library->go(Library::Page::SavedAlbums);
+    },20);
+    savedAlbums->setCheckable(true);
+    savedAlbums->leftAlign=true;
+    savedAlbums->setFont(recent->font());
     libraryToggle=tool("railToggle","books",{},QStringLiteral("展开或收起音乐库"),[this]{
         prefs.setValue("mode/compactRail",!prefs.value("mode/compactRail",false).toBool());
         layoutUi();
@@ -620,7 +646,7 @@ void Window::showFloating(int i)
 }
 void Window::refreshCover()
 {
-    sky.setSource(play.cover(),look.theme);
+    sky.setSource(play.cover(),look.theme,true);
     album=coverSquare(play.cover(),1000);
     update();
 }
@@ -640,6 +666,28 @@ void Window::setLyricSize(int delta)
     toastText(QStringLiteral("歌词字号 %1 px").arg(look.size));
 }
 
+void Window::setStripOpacity(qreal opacity)
+{
+    stripOpacity=opacity;
+    for (auto *b:stripTools) {
+        b->inkOpacity=opacity;
+        b->setVisible(opacity>0.);
+    }
+    update(stripRect.adjusted(-2,-2,2,2));
+}
+
+void Window::fadeStrip(bool show)
+{
+    const double target=show?1.:0.;
+    if (!look.animate) {
+        stripFade.stop();
+        if (stripOpacity!=target) setStripOpacity(target);
+        return;
+    }
+    stripFade.setDirection(show ? QAbstractAnimation::Forward : QAbstractAnimation::Backward);
+    if (stripFade.state()!=QAbstractAnimation::Running && stripOpacity!=target) stripFade.start();
+}
+
 void Window::refresh()
 {
     const bool remote=play.mode()==Playback::Mode::Follow;
@@ -657,6 +705,7 @@ void Window::refresh()
     heart->setGlyph(saved ? "circle-check" : "heart");
     heart->setHint(saved?QStringLiteral("从已点赞的歌曲移除"):QStringLiteral("添加到已点赞的歌曲"));
     recent->setChecked(view==View::Home && library->page()==Library::Page::Recent);
+    savedAlbums->setChecked(view==View::Home && library->page()==Library::Page::SavedAlbums);
     queueTool->setChecked(view==View::Home && library->page()==Library::Page::Queue);
     prev->setEnabled(play.canPrevious());
     next->setEnabled(play.canNext());
@@ -838,7 +887,13 @@ void Window::mousePressEvent(QMouseEvent *e)
         else showTrackInfo();
     }
     else if (trackRect.contains(e->pos())) showMenu(e->globalPosition().toPoint(),play.currentLine(),true);
-    else if (artistRect.contains(e->pos())) {showHome();library->go(Library::Page::Search,play.artist());}
+    else if (artistRect.contains(e->pos())) {
+        if (view!=View::Home) showHome();
+        holdingHome=true;
+        const bool remote=play.mode()==Playback::Mode::Follow && play.track().available;
+        if (remote) library->openArtists(play.track().artists,play.artist(),e->globalPosition().toPoint());
+        else library->go(Library::Page::Search,play.artist());
+    }
     else if (frameBar.contains(e->pos()) && !isFullScreen()) windowHandle()->startSystemMove();
 }
 void Window::mouseMoveEvent(QMouseEvent *e)
@@ -882,11 +937,29 @@ bool Window::eventFilter(QObject *object,QEvent *e)
     }
 #endif
     if (!w || w->window()!=this) return false;
-    if (e->type()==QEvent::MouseMove && isFullScreen()) {
-        if (hideTools) {hideTools=false;layoutUi();}
-        idle.start(2800);
+    if (view==View::Apple) {
+        if (e->type()==QEvent::MouseMove) {
+            const auto point=w->mapTo(this,static_cast<QMouseEvent *>(e)->position().toPoint());
+            const bool close=!stripRect.isEmpty() && stripRect.adjusted(-36,-42,36,36).contains(point);
+            if (close || nearStrip || isFullScreen()) idle.start();
+            nearStrip=close;
+            if (close) fadeStrip(true);
+            if (hideTools) { hideTools=false;layoutUi(); }
+        } else if (w==this && e->type()==QEvent::Leave) {
+            nearStrip=false;
+        } else if (!stripRect.isEmpty() && e->type()==QEvent::KeyPress) {
+            const auto key=static_cast<QKeyEvent *>(e)->key();
+            if (key==Qt::Key_Tab || key==Qt::Key_Backtab) {
+                stripFade.stop();
+                setStripOpacity(1.);
+                idle.start();
+            }
+        }
     }
     if (e->type()==QEvent::KeyPress && !qobject_cast<QLineEdit *>(w) && !QApplication::activeModalWidget()) {
+        if (view==View::Home && library->isAncestorOf(w) &&
+            (qobject_cast<QAbstractItemView *>(w) || qobject_cast<QComboBox *>(w) ||
+             (qobject_cast<QAbstractButton *>(w) && static_cast<QAbstractButton *>(w)->autoExclusive()))) return false;
         const auto *k=static_cast<QKeyEvent *>(e);
         if (k->modifiers()==Qt::NoModifier) {
             if (k->key()==Qt::Key_Space && !qobject_cast<QAbstractButton*>(w)) {if (!k->isAutoRepeat()) play.toggle();return true;}

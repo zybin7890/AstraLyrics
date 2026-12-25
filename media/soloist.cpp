@@ -92,7 +92,10 @@ SpotifyItem item(const QJsonObject &source) {
     if (spotify_data::validUri(album,"album")) out.albumUri=album;
     QStringList credits;
     for (const auto &creator:details.value("creators").toArray()) {
-        const auto artist=name(creator.toObject().value("entity").toObject());
+        const auto entity=creator.toObject().value("entity").toObject();
+        const auto artist=name(entity);
+        const auto artistUri=entity.value("uri").toString();
+        if (!artist.isEmpty() && spotify_data::validUri(artistUri,"artist")) out.artists.append({artist,artistUri});
         if (!artist.isEmpty()) credits.append(artist);
     }
     out.artist=credits.join(", ");
@@ -347,6 +350,7 @@ void Soloist::receive(const QJsonObject &event) {
         track.source="Spotify Soloist";
         track.title=current.title;
         track.artist=current.artist;
+        track.artists=current.artists;
         track.album=current.album;
         track.uri=current.uri;
         track.coverUrl=current.imageUrl;

@@ -75,7 +75,7 @@ void Window::showProfile()
     menu.addAction(actionIcon("headphones"),service->connected()?QStringLiteral("Spotify 账户与连接"):QStringLiteral("连接 Spotify"),this,[this]{play.connection().showSpotifySettings(this);});
     menu.addAction(actionIcon("settings"),QStringLiteral("设置"),this,[this]{showPreferences();});
     menu.addAction(actionIcon("info"),QStringLiteral("关于 Astra Lyrics"),this,[this]{
-        QMessageBox::about(this,"Astra Lyrics",QStringLiteral("Astra Lyrics 1.1.0\n独立的 Spotify 歌词伴侣\n\n本机媒体会话、Spotify Connect、Soloist、逐字歌词、桌面歌词与灵动词岛。音频由所连接的播放器播放。"));
+        QMessageBox::about(this,"Astra Lyrics",QStringLiteral("Astra Lyrics 1.2.0\n独立的 Spotify 歌词伴侣\n\n本机媒体会话、Spotify Connect、Soloist、逐字歌词、桌面歌词与灵动词岛。音频由所连接的播放器播放。"));
     });
     menu.exec(account->mapToGlobal(QPoint(0,account->height())));
 }
@@ -99,6 +99,7 @@ void Window::showMenu(QPoint at,int selected,bool context)
     } else {
         menu.addAction(actionIcon("house"),QStringLiteral("主页\tCtrl+3"),this,&Window::showHome);
         menu.addAction(actionIcon("list-ordered"),QStringLiteral("播放队列\tCtrl+J"),this,&Window::showQueue);
+        menu.addAction(actionIcon("disc-3"),QStringLiteral("收藏的专辑"),savedAlbums,&QAbstractButton::click);
         menu.addAction(actionIcon("picture-in-picture-2"),QStringLiteral("正在播放与同步歌词\tCtrl+4"),this,&Window::toggleSidebar);
         menu.addAction(actionIcon("mic"),QStringLiteral("Spotify 歌词\tCtrl+1"),this,[this]{showSong(false);});
         menu.addAction(actionIcon("audio-lines"),QStringLiteral("Apple Music 歌词\tCtrl+2"),this,[this]{showSong(true);});

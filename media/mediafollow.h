@@ -6,6 +6,10 @@
 class QWidget;
 class SpotifyClient;
 
+struct SpotifyArtist {
+    QString name,uri;
+};
+
 // position and duration are in milliseconds. No current session means available == false.
 struct MediaTrack {
     QString source, title, artist, album;
@@ -15,6 +19,7 @@ struct MediaTrack {
     QImage cover;
     QString uri, coverUrl;
     double speed = 1.;
+    QList<SpotifyArtist> artists;
 };
 Q_DECLARE_METATYPE(MediaTrack)
 

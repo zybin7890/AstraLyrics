@@ -35,8 +35,17 @@ void Window::layoutUi()
     frameBar=QRect(0,0,w,head);
     sidebar=QRect(0,0,rail,h-bottom);
     footer=QRect(0,h-bottom,w,bottom);
+    for (auto *b:stripTools) b->inkOpacity=1.;
+    stripTools.clear();
+    if (!immersive || !wideArt || !play.playing()) {
+        stripFade.stop();
+        stripOpacity=1.;
+        nearStrip=false;
+        if (!full || !immersive) idle.stop();
+    }
     stripRect={}; elapsedRect={}; totalRect={};
     recent->setShort(rail<100);
+    savedAlbums->setShort(rail<100);
     artRect={}; trackRect={}; artistRect={};
     QSet<Tool*> shown;
     auto put=[&](Tool *control,int x,int y,int width=36,int height=36) {
@@ -86,15 +95,17 @@ void Window::layoutUi()
         const int first=railTop+54;
         for (int i=0;i<4;++i) put(navigation[i],left,first+i*rowH,rail-left-7,40);
         if (first+4*rowH+41<=h-bottom-5) put(recent,left,first+4*rowH,rail-left-7,40);
-        const int links=first+5*rowH+57;
+        if (first+5*rowH+41<=h-bottom-5) put(savedAlbums,left,first+5*rowH,rail-left-7,40);
+        const int links=first+6*rowH+57;
         if (rail>100) for (int i=0;i<pins.size() && links+i*39+38<h-bottom-60;++i) put(pins[i],16,links+i*39,rail-24,38);
-        if (h-bottom>first+5*rowH+54) {
+        if (h-bottom>first+6*rowH+54) {
             put(customize,18,h-bottom-47);
             if (rail>100) {put(import,67,h-bottom-47);put(desktop,116,h-bottom-47);put(island,165,h-bottom-47);}
         }
     } else if (narrow && dashboard) {
-        for (int i=0;i<4;++i) put(navigation[i],(w-224)/2+i*46,51,40,35);
-        put(recent,(w-224)/2+184,51,40,35);
+        for (int i=0;i<4;++i) put(navigation[i],(w-270)/2+i*46,51,40,35);
+        put(recent,(w-270)/2+184,51,40,35);
+        put(savedAlbums,(w-270)/2+230,51,40,35);
     }
 
     if (immersive && wideArt) {
@@ -126,18 +137,20 @@ void Window::layoutUi()
         const int x=pane;
         const int margin=qRound(w*.044);
         const int y=full?12:37;
-        canvas->setGeometry(x,y,w-x-margin,h-y-(titleVisible?74:12));
-        if (titleVisible) {
-            const int count=canvas->width()>=385?8:6;
-            const int span=37*count+14;
-            stripRect=QRect(canvas->geometry().center().x()-span/2,h-(full?74:67),span,44);
-            int x=stripRect.x()+8;
-            for (auto *b:{translate,offset,edit,desktop,island,share,customize,fullscreen}) {
-                if (count==6 && (b==island || b==share)) continue;
-                put(b,x,stripRect.y()+4,35,35);
-                x+=37;
-            }
+        canvas->setGeometry(x,y,w-x-margin,h-y-74);
+        const int count=canvas->width()>=385?8:6;
+        const int span=37*count+14;
+        stripRect=QRect(canvas->geometry().center().x()-span/2,h-(full?74:67),span,44);
+        int toolX=stripRect.x()+8;
+        for (auto *b:{translate,offset,edit,desktop,island,share,customize,fullscreen}) {
+            if (count==6 && (b==island || b==share)) continue;
+            stripTools.append(b);
+            b->inkOpacity=stripOpacity;
+            put(b,toolX,stripRect.y()+4,35,35);
+            toolX+=37;
         }
+        if (play.playing() && !idle.isActive() && stripOpacity==1. && stripFade.state()!=QAbstractAnimation::Running)
+            idle.start();
     } else if (immersive) {
         const int margin=qBound(18,w/17,48);
         const int tile=slim?46:66;
@@ -231,7 +244,7 @@ void Window::layoutUi()
     seek->show();
     canvas->setVisible(!dashboard || sidebarOpen);
     library->setVisible(dashboard);
-    for (auto *b:controls) b->setVisible(shown.contains(b));
+    for (auto *b:controls) b->setVisible(shown.contains(b) && b->inkOpacity>0.);
     for (auto *b:pins) b->setVisible(shown.contains(b));
     if (restoreScroll) {
         const auto lyricRect=canvas->geometry();
@@ -255,10 +268,13 @@ void Window::paintEvent(QPaintEvent *)
     const bool compact=width()<805;
     if (immersive) {
         sky.paint(p,rect(),look.animate?phase:0,false);
-        if (!stripRect.isEmpty()) {
+        if (!stripRect.isEmpty() && stripOpacity>0.) {
+            p.save();
+            p.setOpacity(stripOpacity);
             p.setPen(QPen(white(.10),1));
             p.setBrush(white(.055));
             p.drawRoundedRect(stripRect,22,22);
+            p.restore();
         }
     } else {
         p.fillRect(rect(),QColor("#050505"));
@@ -272,15 +288,15 @@ void Window::paintEvent(QPaintEvent *)
                 p.setFont(textFont(15,QFont::DemiBold));
                 p.setPen(white(.92));
                 p.drawText(QRect(61,start+8,148,39),Qt::AlignLeft|Qt::AlignVCenter,QStringLiteral("你的音乐库"));
-                if (sidebar.height()>start+371) {
-                    p.fillRect(QRect(26,start+289,sidebar.width()-46,1),white(.12));
+                if (sidebar.height()>start+414) {
+                    p.fillRect(QRect(26,start+332,sidebar.width()-46,1),white(.12));
                     p.setFont(textFont(13,QFont::DemiBold));
                     p.setPen(white(.66));
-                    p.drawText(QRect(26,start+305,166,24),Qt::AlignLeft|Qt::AlignVCenter,QStringLiteral("固定的歌单"));
-                    if (pins.isEmpty() && sidebar.height()>start+426) {
+                    p.drawText(QRect(26,start+348,166,24),Qt::AlignLeft|Qt::AlignVCenter,QStringLiteral("固定的歌单"));
+                    if (pins.isEmpty() && sidebar.height()>start+469) {
                         p.setFont(textFont(13));
                         p.setPen(white(.56));
-                        p.drawText(QRect(26,start+333,180,51),Qt::AlignLeft|Qt::TextWordWrap,QStringLiteral("右键点击歌单可固定到这里"));
+                        p.drawText(QRect(26,start+376,180,51),Qt::AlignLeft|Qt::TextWordWrap,QStringLiteral("右键点击歌单可固定到这里"));
                     }
                 }
                 if (!windowIcon().isNull()) windowIcon().paint(&p,QRect(58,start/2-13,26,26));

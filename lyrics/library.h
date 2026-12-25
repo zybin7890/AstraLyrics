@@ -18,7 +18,7 @@ namespace Lyrics {
 class Library final : public QWidget {
     Q_OBJECT
 public:
-    enum class Page { Home, Search, Playlists, Liked, Playlist, Recent, Queue, Album };
+    enum class Page { Home, Search, Playlists, Liked, Playlist, Recent, Queue, Album, Artist, SavedAlbums };
     Library(Playback &player, QSettings &settings, Style &style, QWidget *parent);
     Page page() const { return active; }
     void go(Page page, const QString &query = {}, bool lyrics = false);
@@ -26,6 +26,7 @@ public:
     void focusSearch();
     void refresh();
     void searchSpotify(const QString &term);
+    void openArtists(const QList<SpotifyArtist> &artists,const QString &fallback,const QPoint &where);
     void openPinned(int index);
     void removePin(int index);
     QStringList pins() const;
@@ -54,9 +55,13 @@ private:
     QLabel *recentHeader,*collectionHeader;
     QLabel *greeting, *heading, *status, *heroTitle,*heroArtist,*heroLabel;
     QLabel *collectionArt;
+    QIcon collectionImage;
     QPushButton *cover, *activate, *account, *next, *back;
     QPushButton *openApp,*browseRecent,*browseCollection,*reload;
-    QPushButton *playAll,*reloadList,*addToQueue,*showAlbum,*openResult;
+    QPushButton *playAll,*reloadList,*addToQueue,*showAlbum,*showArtist,*openResult,*external;
+    QWidget *filters;
+    QList<QPushButton *> groups;
+    SpotifyReleases group=SpotifyReleases::All;
     QLineEdit *search;
     QComboBox *scope;
     Sources *sources;
@@ -76,9 +81,12 @@ private:
         SpotifyItem collection;
         SpotifyPage listing;
         bool pending;
+        SpotifyReleases group;
     };
     QList<Location> history;
     QTimer queueRefresh;
+    QTimer coverDelay;
+    QSet<QString> requestedCovers;
     QList<LyricMatch> candidates;
     void query();
     void refreshSearch();
@@ -96,6 +104,7 @@ private:
     void adjustBrowser();
     void showInfo(const QString &text);
     void receiveCover(const QString &url,const QImage &image);
+    void loadCovers();
     void displayShelf(bool recent, const QList<SpotifyItem> &items);
     void playItem(const SpotifyItem &item);
     void itemActions(const SpotifyItem &item,const QPoint &where);

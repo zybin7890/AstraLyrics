@@ -107,9 +107,9 @@ private slots:
         QVERIFY(enqueuePath(album).isEmpty());
         QVERIFY(enqueuePath(song+"&next=1").isEmpty());
         QVERIFY(playbackBody(list+"/").isEmpty());
-        QCOMPARE(searchPath("  潮 +& ",true,20),QString("/search?type=album&limit=10&offset=20&q=%E6%BD%AE%20%2B%26"));
-        QVERIFY(searchPath("A",false,990).contains("type=track"));
-        QVERIFY(searchPath("A",true,1000).isEmpty());
+        QCOMPARE(searchPath("  潮 +& ",SpotifySearch::Album,20),QString("/search?type=album&limit=10&offset=20&q=%E6%BD%AE%20%2B%26"));
+        QVERIFY(searchPath("A",SpotifySearch::Track,990).contains("type=track"));
+        QVERIFY(searchPath("A",SpotifySearch::Album,1000).isEmpty());
         SpotifyClient client;
         QSignalSpy rejected(&client,&SpotifyClient::pageFailed), added(&client,&SpotifyClient::enqueued);
         QSignalSpy failed(&client,&SpotifyClient::errorOccurred);
@@ -121,12 +121,63 @@ private slots:
         QCOMPARE(added.count(),0);
         QCOMPARE(failed.count(),2);
     }
+    void artists() {
+        using namespace spotify_data;
+        const QString id="abcABC0123456789abcdef", key="spotify:artist:"+id;
+        const QJsonObject band{{"name","Ocean & Sky"},{"uri",key},{"images",QJsonArray{
+            QJsonObject{{"url","https://i.scdn.co/image/31"}}}}};
+        QJsonObject other{{"name","North"},{"uri",key+"/invalid"}};
+        const QJsonObject record{{"name","Harbour"},{"uri","spotify:album:"+id},
+            {"artists",QJsonArray{band,other}},{"album_type","single"},{"release_date","2025-08"},{"total_tracks",4}};
+        const QJsonObject item{{"name","Shore"},{"uri","spotify:track:"+id},{"album",record},
+            {"artists",QJsonArray{band,other}}};
+        const auto found=catalogPage({{"artists",QJsonObject{{"items",QJsonArray{band,other}},{"limit",10},
+                                      {"offset",10},{"total",22},{"next","https://example.invalid/"}}}});
+        QCOMPARE(found.items.size(),1);
+        QCOMPARE(found.items.first().uri,key);
+        QCOMPARE(found.items.first().title,QString("Ocean & Sky"));
+        QCOMPARE(found.items.first().imageUrl,QString("https://i.scdn.co/image/31"));
+        QCOMPARE(found.nextOffset,20);
+        const auto saved=catalogPage({{"items",QJsonArray{QJsonObject{{"album",QJsonValue::Null}},
+                                        QJsonObject{{"added_at","2026-12-01"},{"album",record}}}}});
+        QCOMPARE(saved.items.size(),1);
+        const auto album=saved.items.first();
+        QCOMPARE(album.title,QString("Harbour"));
+        QCOMPARE(album.position,1);
+        QCOMPARE(album.albumType,QString("single"));
+        QCOMPARE(album.releaseDate,QString("2025-08"));
+        QCOMPARE(album.trackCount,4);
+        QCOMPARE(album.artist,QString("Ocean & Sky, North"));
+        QCOMPARE(album.artists.size(),1);
+        QCOMPARE(album.artists.first().uri,key);
+        const auto song=catalog({{"items",QJsonArray{item}}}).value(0);
+        QCOMPARE(song.title,QString("Shore"));
+        QCOMPARE(song.artists.size(),1);
+        QCOMPARE(playback({{"item",item}}).artists.value(0).uri,key);
+        QCOMPARE(spotifyLink(key),"https://open.spotify.com/artist/"+id);
+        QVERIFY(spotifyLink(key+"/bad").isEmpty());
+        QCOMPARE(searchPath("A&B",SpotifySearch::Artist,10),QString("/search?type=artist&limit=10&offset=10&q=A%26B"));
+        QCOMPARE(artistAlbumsPath(key,SpotifyReleases::All,0),"/artists/"+id+"/albums?limit=10&offset=0");
+        QCOMPARE(artistAlbumsPath(key,SpotifyReleases::Features,20),"/artists/"+id+"/albums?limit=10&offset=20&include_groups=appears_on");
+        QVERIFY(artistAlbumsPath(key,SpotifyReleases::Albums,0).endsWith("include_groups=album"));
+        QVERIFY(artistAlbumsPath(key,SpotifyReleases::Singles,0).endsWith("include_groups=single"));
+        QVERIFY(artistAlbumsPath(key,SpotifyReleases::Compilations,0).endsWith("include_groups=compilation"));
+        QVERIFY(artistAlbumsPath(key+"#extra",SpotifyReleases::All,0).isEmpty());
+        QVERIFY(artistAlbumsPath(key,SpotifyReleases::All,-1).isEmpty());
+        SpotifyClient client;
+        QSignalSpy failed(&client,&SpotifyClient::pageFailed);
+        client.search("A&B",SpotifySearch::Artist);
+        client.artistAlbums(song.uri,SpotifyReleases::All);
+        client.savedAlbums();
+        QCOMPARE(failed.count(),3);
+    }
     void shelves() {
         QStandardPaths::setTestModeEnabled(true);
         using Shelf=SpotifyCache::Shelf;
         SpotifyCache cache;
         const QString id="abcABC0123456789abcdef";
-        const SpotifyItem track{"Demo","Test","Album","spotify:track:"+id,"https://i.scdn.co/image/1",90123};
+        SpotifyItem track{"Demo","Test","Album","spotify:track:"+id,"https://i.scdn.co/image/1",90123};
+        track.artists={{"Test","spotify:artist:"+id},{"Invalid","spotify:track:"+id}};
         const SpotifyItem list{"List","Test",{},"spotify:playlist:"+id,"https://unknown.example/img"};
         SpotifyCache::write(Shelf::Recent,{track,list});
         SpotifyCache::write(Shelf::Playlists,{list,track});
@@ -134,6 +185,8 @@ private slots:
         const auto playlists=SpotifyCache::read(Shelf::Playlists);
         QCOMPARE(tracks.size(),1);
         QCOMPARE(tracks.front().duration,track.duration);
+        QCOMPARE(tracks.front().artists.size(),1);
+        QCOMPARE(tracks.front().artists.first().uri,"spotify:artist:"+id);
         QCOMPARE(tracks.front().imageUrl,track.imageUrl);
         QCOMPARE(playlists.size(),1);
         QCOMPARE(playlists.front().title,list.title);

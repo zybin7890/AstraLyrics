@@ -36,29 +36,44 @@ QString coverUrl(const QJsonObject &item) {
     }
     return {};
 }
-static QString artists(const QJsonObject &item) {
+static QString artists(const QJsonObject &item,QList<SpotifyArtist> &links) {
     QStringList names;
     for (const auto &artist : item.value("artists").toArray()) {
-        const auto name=artist.toObject().value("name").toString();
-        if (!name.isEmpty()) names.append(name);
+        const auto o=artist.toObject();
+        const auto name=o.value("name").toString().trimmed(), uri=o.value("uri").toString();
+        if (name.isEmpty()) continue;
+        names.append(name);
+        if (validUri(uri,"artist")) links.append({name,uri});
     }
     return names.join(", ");
+}
+SpotifyItem artistProfile(const QJsonObject &item) {
+    const auto uri=item.value("uri").toString(),name=item.value("name").toString().trimmed();
+    if (!validUri(uri,"artist") || name.isEmpty()) return {};
+    return {name,{},{},uri,coverUrl(item)};
 }
 static SpotifyItem parseItem(QJsonObject item) {
     if (item.contains("item")) item=item.value("item").toObject();
     else if (item.contains("track")) item=item.value("track").toObject();
+    else if (!item.contains("uri") && item.contains("album")) item=item.value("album").toObject();
     const auto uri=item.value("uri").toString();
+    if (validUri(uri,"artist")) return artistProfile(item);
     const bool playlist=validUri(uri,"playlist"), album=validUri(uri,"album"), episode=validUri(uri,"episode");
     if (!playlist && !album && !episode && !validUri(uri,"track")) return {};
     SpotifyItem t;
     t.title=item.value("name").toString();
     t.uri=uri;
-    t.artist=playlist ? item.value("owner").toObject().value("display_name").toString() : artists(item);
+    t.artist=playlist ? item.value("owner").toObject().value("display_name").toString() : artists(item,t.artists);
     if (episode) t.artist=item.value("show").toObject().value("name").toString();
     const auto record=item.value("album").toObject();
     t.album=record.value("name").toString();
     const auto albumUri=record.value("uri").toString();
     if (validUri(albumUri,"album")) t.albumUri=albumUri;
+    if (album) {
+        t.albumType=item.value("album_type").toString();
+        t.releaseDate=item.value("release_date").toString();
+        t.trackCount=item.value("total_tracks").toInt(-1);
+    }
     t.imageUrl=coverUrl(item);
     t.duration=item.value("duration_ms").toInteger();
     t.playable=item.value("is_playable").toBool(true) && !item.value("is_local").toBool()
@@ -70,7 +85,8 @@ SpotifyPage catalogPage(const QJsonObject &response) {
     const bool queue=response.value("queue").isArray();
     if (queue) result.current=parseItem(response.value("currently_playing").toObject());
     const auto page=response.contains("tracks") ? response.value("tracks").toObject() :
-                    response.contains("albums") ? response.value("albums").toObject() : response;
+                    response.contains("albums") ? response.value("albums").toObject() :
+                    response.value("artists").isObject() ? response.value("artists").toObject() : response;
     const auto entries=page.value(queue?"queue":"items").toArray();
     const int offset=qMax(0,page.value("offset").toInt());
     result.total=queue ? int(entries.size()) : page.value("total").toInt(-1);
@@ -89,10 +105,29 @@ SpotifyPage catalogPage(const QJsonObject &response) {
 QList<SpotifyItem> catalog(const QJsonObject &response) {
     return catalogPage(response).items;
 }
-QString searchPath(const QString &term,bool albums,int offset) {
+QString searchPath(const QString &term,SpotifySearch type,int offset) {
     if (term.trimmed().isEmpty() || offset<0 || offset>990) return {};
-    return QStringLiteral("/search?type=%1&limit=10&offset=%2&q=").arg(albums?"album":"track").arg(offset)
+    const auto key=type==SpotifySearch::Artist?"artist":type==SpotifySearch::Album?"album":"track";
+    return QStringLiteral("/search?type=%1&limit=10&offset=%2&q=").arg(key).arg(offset)
            +encoded(term.trimmed().left(256));
+}
+QString artistAlbumsPath(const QString &uri,SpotifyReleases group,int offset) {
+    if (!validUri(uri,"artist") || offset<0) return {};
+    QString path="/artists/"+uri.section(':',2)+"/albums?limit=10&offset="+QString::number(offset);
+    switch (group) {
+    case SpotifyReleases::All: break;
+    case SpotifyReleases::Albums: path+="&include_groups=album";break;
+    case SpotifyReleases::Singles: path+="&include_groups=single";break;
+    case SpotifyReleases::Compilations: path+="&include_groups=compilation";break;
+    case SpotifyReleases::Features: path+="&include_groups=appears_on";break;
+    }
+    return path;
+}
+QString spotifyLink(const QString &uri) {
+    const auto type=uri.section(':',1,1);
+    if (type!="track" && type!="artist" && type!="album" && type!="episode" && type!="playlist") return {};
+    if (!validUri(uri,type)) return {};
+    return "https://open.spotify.com/"+type+"/"+uri.section(':',2);
 }
 QString enqueuePath(const QString &uri) {
     if (!validUri(uri,"track") && !validUri(uri,"episode")) return {};
@@ -125,7 +160,7 @@ MediaTrack playback(const QJsonObject &response) {
     track.title=item.value("name").toString();
     const auto uri=item.value("uri").toString();
     if (validUri(uri,"track")) track.uri=uri;
-    track.artist=artists(item);
+    track.artist=artists(item,track.artists);
     track.album=item.value("album").toObject().value("name").toString();
     track.duration=item.value("duration_ms").toInteger();
     track.position=response.value("progress_ms").toInteger();

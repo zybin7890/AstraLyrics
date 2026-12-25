@@ -377,6 +377,7 @@ struct SpotifyClient::Impl {
         api("GET",path,{},[this,serial,path](const QJsonObject &o) {
             if (serial!=listGeneration) return;
             const auto entries=path=="/me/player/queue" ? o.value("queue") :
+                               path.startsWith("/search?type=artist") ? o.value("artists").toObject().value("items") :
                                path.startsWith("/search?type=album") ? o.value("albums").toObject().value("items") :
                                path.startsWith("/search?type=track") ? o.value("tracks").toObject().value("items") :
                                o.value("items");
@@ -523,10 +524,24 @@ void SpotifyClient::setEnabled(bool enabled){
     }
 }
 void SpotifyClient::cancelList(){++d->listGeneration;}
-void SpotifyClient::search(const QString &query,bool albums,int offset){
-    const QString path=searchPath(query,albums,offset);
+void SpotifyClient::search(const QString &query,SpotifySearch type,int offset){
+    const QString path=searchPath(query,type,offset);
     if(path.isEmpty()){cancelList();emit pageFailed("请输入搜索词，或选择有效的页码。");return;}
     d->list(path);
+}
+void SpotifyClient::savedAlbums(int offset){d->list("/me/albums"+page(offset));}
+void SpotifyClient::artistAlbums(const QString &uri,SpotifyReleases group,int offset){
+    const auto path=artistAlbumsPath(uri,group,offset);
+    if (path.isEmpty()) {cancelList();emit pageFailed("无效的艺人地址或页码。");return;}
+    d->list(path);
+}
+void SpotifyClient::artistProfile(const QString &uri){
+    if (!validUri(uri,"artist") || !connected()) return;
+    // Optional portrait. A missing profile must not discard the discography.
+    d->api("GET","/artists/"+uri.section(':',2),{},[this,uri](const QJsonObject &data) {
+        const auto profile=spotify_data::artistProfile(data);
+        if (profile.uri==uri) emit artistReady(profile);
+    },false,[](const QString &){});
 }
 void SpotifyClient::likedTracks(int offset){d->list("/me/tracks"+page(offset));}
 void SpotifyClient::playlists(int offset){d->list("/me/playlists"+page(offset));}
