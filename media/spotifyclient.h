@@ -6,6 +6,14 @@
 struct SpotifyItem {
     QString title, artist, album, uri, imageUrl;
     qint64 duration = 0;
+    QString albumUri;
+    int position = -1; // Original position in a collection, including skipped entries.
+    bool playable = true;
+};
+struct SpotifyPage {
+    QList<SpotifyItem> items;
+    int nextOffset = -1, total = -1;
+    SpotifyItem current; // Populated only for the playback queue.
 };
 struct SpotifyDevice {
     QString id, name, type;
@@ -18,17 +26,22 @@ public:
     explicit SpotifyClient(QObject *parent = nullptr);
     ~SpotifyClient() override;
     bool connected() const;
+    bool soloistActive() const;
     void showSettings(QWidget *parent);
     void launchSpotify();
     void loadHome(bool refresh=false);
     void requestCover(const QString &url, int size=256);
     void saveTrack(const QString &uri, bool save);
     void checkSaved(const QString &uri);
-    void search(const QString &query);
+    void search(const QString &query, bool albums=false, int offset=0);
     void likedTracks(int offset = 0);
     void playlists(int offset = 0);
     void playlistTracks(const QString &uri, int offset = 0);
-    void play(const QString &uri);
+    void albumTracks(const QString &uri, int offset = 0);
+    void queue();
+    void enqueue(const QString &uri);
+    void cancelList();
+    void play(const QString &uri, int position=-1);
     void devices();
     void transfer(const QString &deviceId);
     void setVolume(int percent);
@@ -41,7 +54,11 @@ public:
     void seek(qint64 milliseconds);
 signals:
     void connectionChanged(bool connected);
-    void itemsReady(const QList<SpotifyItem> &items);
+    void soloistChanged(bool active);
+    void queueChanged();
+    void pageReady(const SpotifyPage &page);
+    void pageFailed(const QString &message);
+    void enqueued(const QString &uri);
     void recentReady(const QList<SpotifyItem> &items);
     void playlistsReady(const QList<SpotifyItem> &items);
     void coverReady(const QString &url, const QImage &image);

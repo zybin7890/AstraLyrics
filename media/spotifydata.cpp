@@ -3,6 +3,7 @@
 #include <QJsonArray>
 #include <QRegularExpression>
 #include <QUrl>
+#include <climits>
 
 namespace spotify_data {
 QString encoded(const QString &text) { return QString::fromLatin1(QUrl::toPercentEncoding(text)); }
@@ -43,26 +44,66 @@ static QString artists(const QJsonObject &item) {
     }
     return names.join(", ");
 }
-QList<SpotifyItem> catalog(const QJsonObject &response) {
-    QList<SpotifyItem> items;
-    const auto page=response.contains("tracks") ? response.value("tracks").toObject() : response;
-    for (const auto &node:page.value("items").toArray()) {
-        auto item = node.toObject();
-        if (item.value("item").isObject()) item=item.value("item").toObject();
-        else if (item.value("track").isObject()) item=item.value("track").toObject();
-        const auto uri=item.value("uri").toString();
-        const bool playlist=validUri(uri,"playlist");
-        if (!playlist && !validUri(uri,"track")) continue;
-        SpotifyItem t;
-        t.title=item.value("name").toString();
-        t.uri=uri;
-        t.artist=playlist ? item.value("owner").toObject().value("display_name").toString() : artists(item);
-        t.album=item.value("album").toObject().value("name").toString();
-        t.imageUrl=coverUrl(item);
-        t.duration=item.value("duration_ms").toInteger();
-        items.push_back(t);
+static SpotifyItem parseItem(QJsonObject item) {
+    if (item.contains("item")) item=item.value("item").toObject();
+    else if (item.contains("track")) item=item.value("track").toObject();
+    const auto uri=item.value("uri").toString();
+    const bool playlist=validUri(uri,"playlist"), album=validUri(uri,"album"), episode=validUri(uri,"episode");
+    if (!playlist && !album && !episode && !validUri(uri,"track")) return {};
+    SpotifyItem t;
+    t.title=item.value("name").toString();
+    t.uri=uri;
+    t.artist=playlist ? item.value("owner").toObject().value("display_name").toString() : artists(item);
+    if (episode) t.artist=item.value("show").toObject().value("name").toString();
+    const auto record=item.value("album").toObject();
+    t.album=record.value("name").toString();
+    const auto albumUri=record.value("uri").toString();
+    if (validUri(albumUri,"album")) t.albumUri=albumUri;
+    t.imageUrl=coverUrl(item);
+    t.duration=item.value("duration_ms").toInteger();
+    t.playable=item.value("is_playable").toBool(true) && !item.value("is_local").toBool()
+               && item.value("restrictions").toObject().isEmpty();
+    return t;
+}
+SpotifyPage catalogPage(const QJsonObject &response) {
+    SpotifyPage result;
+    const bool queue=response.value("queue").isArray();
+    if (queue) result.current=parseItem(response.value("currently_playing").toObject());
+    const auto page=response.contains("tracks") ? response.value("tracks").toObject() :
+                    response.contains("albums") ? response.value("albums").toObject() : response;
+    const auto entries=page.value(queue?"queue":"items").toArray();
+    const int offset=qMax(0,page.value("offset").toInt());
+    result.total=queue ? int(entries.size()) : page.value("total").toInt(-1);
+    const auto step=page.value("limit").toInt(int(entries.size()));
+    if (!queue && step>0 && offset<=INT_MAX-step && !page.value("next").toString().isEmpty())
+        result.nextOffset=offset+step;
+    // Preserve duplicates and absolute indices. Some playlist slots contain null or local items.
+    for (int i=0;i<entries.size();++i) {
+        auto t=parseItem(entries.at(i).toObject());
+        if (t.uri.isEmpty()) continue;
+        if (offset<=INT_MAX-i) t.position=offset+i;
+        result.items.append(t);
     }
-    return items;
+    return result;
+}
+QList<SpotifyItem> catalog(const QJsonObject &response) {
+    return catalogPage(response).items;
+}
+QString searchPath(const QString &term,bool albums,int offset) {
+    if (term.trimmed().isEmpty() || offset<0 || offset>990) return {};
+    return QStringLiteral("/search?type=%1&limit=10&offset=%2&q=").arg(albums?"album":"track").arg(offset)
+           +encoded(term.trimmed().left(256));
+}
+QString enqueuePath(const QString &uri) {
+    if (!validUri(uri,"track") && !validUri(uri,"episode")) return {};
+    return "/me/player/queue?uri="+encoded(uri);
+}
+QJsonObject playbackBody(const QString &uri,int position) {
+    if (validUri(uri,"track")) return {{"uris",QJsonArray{uri}}};
+    if (!validUri(uri,"playlist") && !validUri(uri,"album")) return {};
+    QJsonObject body{{"context_uri",uri}};
+    if (position>=0) body.insert("offset",QJsonObject{{"position",position}});
+    return body;
 }
 
 QList<SpotifyDevice> devices(const QJsonObject &response) {

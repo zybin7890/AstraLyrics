@@ -99,7 +99,7 @@ void Window::layoutUi()
 
     if (immersive && wideArt) {
         const int pane=qRound(w*.47);
-        const bool volume=service->connected() && play.mode()==Playback::Mode::Follow && h>=705;
+        const bool volume=(service->connected() || service->soloistActive()) && play.mode()==Playback::Mode::Follow && h>=705;
         const int below=(slim?179:212)+(volume?46:0);
         const int side=qMax(160,qMin(qMin(pane-qRound(w*.115),h-below-(full?60:88)),610));
         const int cx=qRound(w*.246);
@@ -199,10 +199,10 @@ void Window::layoutUi()
             int x=w-47;
             put(fullscreen,x,y+28,34,34);
             const int gap=x-totalRect.right()-15;
-            const int volume=qMin(103,gap-184);
+            const int volume=qMin(103,gap-219);
             if (volume>=43) {x-=volume+6;loudness->setGeometry(x,y+34,volume,22);put(mute,x-34,y+28,33,34);x-=36;}
             loudness->setVisible(volume>=43);
-            for (auto *button:{connectTool,apple,caption,nowTool}) {
+            for (auto *button:{connectTool,apple,caption,queueTool,nowTool}) {
                 if (button==nowTool && w<965) continue;
                 x-=35;
                 put(button,x,y+28,33,34);
@@ -210,12 +210,13 @@ void Window::layoutUi()
         } else {
             artRect=QRect(16,y+12,45,45);
             const int right=w-13;
-            const int controlsLeft=right-(w>=490?221:153);
+            const int controlsLeft=right-(w>=490?255:187);
             trackRect=QRect(74,y+12,qMax(80,controlsLeft-85),24);
             artistRect=QRect(trackRect.left(),trackRect.bottom(),trackRect.width(),22);
             put(fullscreen,right-30,y+16,30,35);
             put(apple,right-64,y+16,32,35);
             put(caption,right-98,y+16,32,35);
+            put(queueTool,right-132,y+16,32,35);
             put(toggle,controlsLeft+(w>=490?37:0),y+16,36,36);
             if (w>=490) {
                 put(prev,controlsLeft,y+16,32,36);

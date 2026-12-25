@@ -18,10 +18,12 @@ namespace Lyrics {
 class Library final : public QWidget {
     Q_OBJECT
 public:
-    enum class Page { Home, Search, Playlists, Liked, Playlist, Recent };
+    enum class Page { Home, Search, Playlists, Liked, Playlist, Recent, Queue, Album };
     Library(Playback &player, QSettings &settings, Style &style, QWidget *parent);
     Page page() const { return active; }
     void go(Page page, const QString &query = {}, bool lyrics = false);
+    void goBack();
+    void focusSearch();
     void refresh();
     void searchSpotify(const QString &term);
     void openPinned(int index);
@@ -51,8 +53,10 @@ private:
     QLabel *quickHeader, *welcomeHint;
     QLabel *recentHeader,*collectionHeader;
     QLabel *greeting, *heading, *status, *heroTitle,*heroArtist,*heroLabel;
+    QLabel *collectionArt;
     QPushButton *cover, *activate, *account, *next, *back;
     QPushButton *openApp,*browseRecent,*browseCollection,*reload;
+    QPushButton *playAll,*reloadList,*addToQueue,*showAlbum,*openResult;
     QLineEdit *search;
     QComboBox *scope;
     Sources *sources;
@@ -62,16 +66,31 @@ private:
     QList<SpotifyItem> recentItems,collectionItems;
     Page active = Page::Home;
     int offset = 0;
-    bool searching = false;
-    QString playlist, playlistName;
-    QList<SpotifyItem> songs;
+    bool searching = false, linked = false;
+    SpotifyItem collection;
+    SpotifyPage listing;
+    struct Location {
+        Page page;
+        int scope,offset,row,scroll;
+        QString term;
+        SpotifyItem collection;
+        SpotifyPage listing;
+        bool pending;
+    };
+    QList<Location> history;
+    QTimer queueRefresh;
     QList<LyricMatch> candidates;
     void query();
     void refreshSearch();
-    void viewTracks(const QList<SpotifyItem> &items);
+    void navigate(Page page, const QString &term, int mode, const SpotifyItem &target={}, const Location *restore=nullptr);
+    void viewTracks(const SpotifyPage &page);
+    void refreshSelection();
+    void updateHeader();
+    void playContext(const SpotifyItem &item,int position=-1);
+    void openAlbum(const SpotifyItem &song);
+    void enqueue(const SpotifyItem &song);
     void viewMatches(const QList<LyricMatch> &items,const QString &error);
     void activateRow(int row);
-    void openPlaylist(const QString &uri, const QString &name);
     void viewMenu(const QPoint &pos);
     void layoutHome();
     void adjustBrowser();

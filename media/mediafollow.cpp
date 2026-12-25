@@ -27,7 +27,7 @@ struct MediaFollow::Impl {
     SpotifyClient web;
     MediaTrack local,remote;
     bool useCloud() const {
-        return remote.available && (!local.available || (!local.playing && remote.playing));
+        return web.soloistActive() || (remote.available && (!local.available || (!local.playing && remote.playing)));
     }
     void present() {
         if (useCloud()) emit owner.updated(remote);

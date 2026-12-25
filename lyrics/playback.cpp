@@ -126,7 +126,7 @@ qint64 Playback::position() const
     auto p = base;
     if (running && timer.isValid()) {
         const auto elapsed = timer.elapsed();
-        p += kind == Mode::Follow ? qMin<qint64>(elapsed, 600) : elapsed;
+        p += kind == Mode::Follow ? qRound64(qMin<qint64>(elapsed, 600) * remote.speed) : elapsed;
     }
     return total > 0 ? qBound<qint64>(0, p, total) : qMax<qint64>(0, p);
 }

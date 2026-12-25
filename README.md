@@ -11,18 +11,21 @@
 - **先看效果**　点首页的“预览歌词”，体验《潮汐来信》的静音时间轴。按 `Ctrl+2` 切换沉浸视图，按 `Ctrl+4` 让歌词回到侧栏。
 - **跟随本机播放**　打开 Spotify 播放一首歌。Windows 11 使用系统媒体会话，Linux 使用 MPRIS。拖入本地 LRC 或按 `Ctrl+L` 搜索歌词。
 - **连接音乐库**　在 [Spotify 开发者面板](https://developer.spotify.com/dashboard) 的应用中登记 `http://127.0.0.1:43821/callback`，点击“连接 Spotify”，输入自己的 Client ID，按浏览器提示授权。无需把 Client Secret 填入客户端。可用功能取决于 Spotify 账户、设备、应用访问权限与地区。
+- **使用本机 Soloist**　想让 Spotify 在本机后台播放，可按[配对步骤](lyrics/README.md#可选的本机-soloist)选择自己的官方程序。此项默认关闭，安装包不包含 Soloist。
 
 ![播放控制、音乐库和歌词侧栏](docs/sidebar.png)
 
 ## 播放、歌词与隐私
 
-可以在同一个窗口搜索歌曲、浏览最近播放、点赞歌曲和歌单，调整音量，切换 Connect 设备。音频由 Spotify 客户端或已连接设备播放。首次显示主窗口无需等待网络授权。
+可以在同一个窗口搜索歌曲、浏览最近播放、点赞歌曲和歌单，浏览专辑，调整音量或切换 Connect 设备。按 `Ctrl+J` 看队列，选中一首歌后按 `Ctrl+Enter` 加入队列。音频由 Spotify 客户端、Soloist 或其他已连接设备播放。首次显示主窗口无需等待网络授权。
 
 可从本地导入 LRC、增强 LRC、LYS、TTML、SRT、WebVTT 等格式。支持翻译、注音、逐字高亮、时间校正、桌面歌词与小型浮窗。编辑后可以导出文本或分享图。
 
 自动联网匹配默认关闭。手动搜索或开启自动匹配后，会向设置里选中的歌词来源发送查询信息。连接 Spotify 后，系统凭据管理器可用于保存刷新令牌。最近播放和歌单摘要缓存最长 24 小时，可通过断开账户清除本地缓存。使用 Linux 时需要可用的 Secret Service 才能跨会话保存凭据。
 
 Astra Lyrics 是独立客户端。Spotify 为 Spotify AB 的商标。软件包仅带原创静音示例，不包含音频或账号。
+
+<p><img src="docs/queue.png" width="54%" alt="播放队列示例"> <img src="docs/soloist.png" width="42%" alt="本机 Soloist 配置"></p>
 
 ## 安装
 
@@ -31,7 +34,7 @@ Windows 11 x64 可选当前用户安装包或便携 ZIP。便携版请完整解�
 Debian 13 amd64 下载 DEB 后，在下载目录运行以下命令。
 
 ```sh
-sudo apt install ./astralyrics_1.0.0_amd64.deb
+sudo apt install ./astralyrics_1.1.0_amd64.deb
 ```
 
 ## 许可

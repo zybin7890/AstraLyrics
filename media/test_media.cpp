@@ -64,6 +64,63 @@ private slots:
         QCOMPARE(players.size(),1);
         QVERIFY(players.front().active);
     }
+    void browse() {
+        using namespace spotify_data;
+        const QString id="abcABC0123456789abcdef";
+        const QString song="spotify:track:"+id, album="spotify:album:"+id;
+        const QString list="spotify:playlist:"+id, episode="spotify:episode:"+id;
+        const QJsonObject record{{"name","Tide"},{"uri",album},
+                                {"artists",QJsonArray{QJsonObject{{"name","Astra"}}}}};
+        const QJsonObject item{{"name","Lighthouse"},{"uri",song},{"album",record}};
+        const QJsonObject talk{{"name","Field notes"},{"uri",episode},{"show",QJsonObject{{"name","Letters"}}}};
+        const QJsonObject blocked{{"name","Unavailable"},{"uri",song},{"is_playable",false}};
+        const auto albums=catalogPage({{"albums",QJsonObject{{"items",QJsonArray{record}},{"limit",10},
+                                      {"offset",10},{"total",22},{"next","https://example.invalid/"}}}});
+        QCOMPARE(albums.items.size(),1);
+        QCOMPARE(albums.items.constFirst().artist,QString("Astra"));
+        QCOMPARE(albums.items.constFirst().uri,album);
+        QCOMPARE(albums.total,22);
+        QCOMPARE(albums.nextOffset,20);
+        const auto playlist=catalogPage({{"offset",50},{"limit",50},{"next",QJsonValue::Null},
+            {"items",QJsonArray{QJsonObject{{"item",QJsonValue::Null}},QJsonObject{{"item",blocked}},
+                                 QJsonObject{{"track",item}},QJsonObject{{"item",item}}}}});
+        QCOMPARE(playlist.items.size(),3);
+        QVERIFY(!playlist.items[0].playable);
+        QCOMPARE(playlist.items[1].albumUri,album);
+        QCOMPARE(playlist.items[2].position,53);
+        QCOMPARE(playlist.nextOffset,-1);
+        const auto queue=catalogPage({{"currently_playing",item},{"queue",QJsonArray{talk,item,item}}});
+        QCOMPARE(queue.current.uri,song);
+        QCOMPARE(queue.items.size(),3);
+        QCOMPARE(queue.items.constFirst().artist,QString("Letters"));
+        QCOMPARE(queue.items[1].uri,queue.items[2].uri);
+        const auto empty=catalogPage({{"currently_playing",QJsonValue::Null},{"queue",QJsonArray{}}});
+        QVERIFY(empty.current.uri.isEmpty() && empty.items.isEmpty());
+        QCOMPARE(playbackBody(list,playlist.items[2].position),
+                 QJsonObject({{"context_uri",list},{"offset",QJsonObject{{"position",53}}}}));
+        QCOMPARE(playbackBody(album),QJsonObject({{"context_uri",album}}));
+        QCOMPARE(playbackBody(album,0).value("offset").toObject().value("position").toInt(-1),0);
+        QCOMPARE(playbackBody(song),QJsonObject({{"uris",QJsonArray{song}}}));
+        QVERIFY(playbackBody(episode).isEmpty());
+        QCOMPARE(enqueuePath(song),"/me/player/queue?uri=spotify%3Atrack%3A"+id);
+        QCOMPARE(enqueuePath(episode),"/me/player/queue?uri=spotify%3Aepisode%3A"+id);
+        QVERIFY(enqueuePath(album).isEmpty());
+        QVERIFY(enqueuePath(song+"&next=1").isEmpty());
+        QVERIFY(playbackBody(list+"/").isEmpty());
+        QCOMPARE(searchPath("  潮 +& ",true,20),QString("/search?type=album&limit=10&offset=20&q=%E6%BD%AE%20%2B%26"));
+        QVERIFY(searchPath("A",false,990).contains("type=track"));
+        QVERIFY(searchPath("A",true,1000).isEmpty());
+        SpotifyClient client;
+        QSignalSpy rejected(&client,&SpotifyClient::pageFailed), added(&client,&SpotifyClient::enqueued);
+        QSignalSpy failed(&client,&SpotifyClient::errorOccurred);
+        client.albumTracks(song);
+        client.queue();
+        client.enqueue(album);
+        client.enqueue(song);
+        QCOMPARE(rejected.count(),2);
+        QCOMPARE(added.count(),0);
+        QCOMPARE(failed.count(),2);
+    }
     void shelves() {
         QStandardPaths::setTestModeEnabled(true);
         using Shelf=SpotifyCache::Shelf;

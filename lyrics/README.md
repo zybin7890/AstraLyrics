@@ -10,6 +10,24 @@
 
 音乐由 Spotify 客户端或已连接的设备播放。Astra Lyrics 不提供音频下载或本地音频解码。沉浸模式中的“Apple Music 歌词”是界面样式名称。
 
+## 可选的本机 Soloist
+
+想让 Spotify 在本机运行而不打开完整播放器界面，可以使用 [Spotify Soloist](https://developer.spotify.com/personal/documentation/soloist)。此功能默认关闭，安装包不包含 Soloist。使用自己的官方程序和个人授权，Web API 的 Client ID 与 Soloist 密钥分开管理。
+
+1. 在[官方下载页](https://developer.spotify.com/personal/documentation/soloist/reference/downloads-and-updates)选择对应平台的程序。按[配对指南](https://developer.spotify.com/personal/documentation/soloist/concepts/authentication)申请密钥并运行 `soloist setup-api-key` 保存。申请密钥的账户需要 Premium。密钥只输入到官方程序，Astra Lyrics 不读取密钥或登录会话文件。
+2. 打开“连接 Spotify → 本机 Soloist”，选择可执行文件。已自行启动 Soloist 的用户请启用本机接口，例如 `soloist --device-name "Astra Lyrics" --ws 127.0.0.1:0`。使用默认数据目录时端口留空，使用固定端口或自定义数据目录时填入实际的本机端口。请将[接口](https://developer.spotify.com/personal/documentation/soloist/reference/websocket-api)仅绑定到回环地址。
+3. 也可在端口留空时勾选按需启动，设置设备名并点“启用并连接”。应用会先尝试复用本机实例。首次配对时在 Spotify 的设备列表中选择此设备。再次打开应用会沿用已启用的配置。停用或退出应用只关闭由本应用启动的实例。
+
+Soloist 是活动设备时，播放、跳转、音量、随机、循环和队列操作使用[本机命令](https://developer.spotify.com/personal/documentation/soloist/reference/soloist-ctl)。队列显示最多 50 个后续条目，只能加入歌曲。“全部播放”传入整张专辑或歌单，双击某首时直接点播该单曲。曲库搜索、歌单浏览和点赞仍需另行授权 Web API。切往其他设备后，应用继续通过系统媒体会话或 Web API 跟随。
+
+## 搜索专辑和安排播放
+
+- 在搜索框旁选择“Spotify 专辑”，按专辑名或艺人查找。也可以选中一首歌，点“查看专辑”。按 Alt+← 返回上一个列表时会保留原来的位置。
+- 使用 Web API 控制播放时，进入歌单或专辑，点“全部播放”从头开始。双击其中一首会从所选位置开始，后续曲目由 Spotify 按当前的播放模式安排。
+- 点底部的“播放队列”或按 Ctrl+J 查看接下来播放的歌曲和播客。选中歌曲后点“加入队列”，也可在列表里按 Ctrl+Enter。切歌时会更新可见的队列，按 F5 可以手动刷新。
+
+这些操作使用个人授权。Spotify 对[个人应用](https://developer.spotify.com/blog/2026-12-08-updates-to-spotify-for-developers)设有用户数和[请求额度](https://developer.spotify.com/personal/documentation/web-api/concepts/rate-limits-personal)限制。[读取歌单](https://developer.spotify.com/personal/documentation/web-api/references/changes/december-2026)取决于可见性和授权。使用[播放控制](https://developer.spotify.com/personal/documentation/web-api/reference/start-a-users-playback)或[加入队列](https://developer.spotify.com/personal/documentation/web-api/reference/add-to-queue)需要 Premium 和活动设备。如果提示找不到设备，请先在 Spotify 客户端播放一首歌。
+
 ## 歌词来源与校时
 
 本地匹配优先使用此前为当前曲目选定的文件，随后检查设置中的歌词目录、系统音乐目录下的 `Lyrics` 文件夹及音乐目录本身。文件名可以使用 `艺人 - 歌名.lrc`、`歌名 - 艺人.lrc` 或 `歌名.lrc`。同目录的 `歌名.tr.lrc` 和 `歌名.roma.lrc` 可补充翻译与注音，前缀需与主文件一致。

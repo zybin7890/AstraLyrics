@@ -18,9 +18,14 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QListWidget>
+#include <QPainter>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScreen>
+#include <QScopeGuard>
+#include <QScrollBar>
+#include <QSignalBlocker>
+#include <QSignalSpy>
 #include <QSpinBox>
 #include <QTemporaryDir>
 #include <QTest>
@@ -117,6 +122,187 @@ private slots:
         QVERIFY(component("library")->isVisible());
         QVERIFY(component("homeAction")->isVisible());
         snapshot(*main,"01-home");
+    }
+    void queueAndAlbums()
+    {
+        // Keep the real client unauthenticated. Only inject responses into the view.
+        auto original=std::move(main);
+        const auto restore=qScopeGuard([&]{main=std::move(original);});
+        main=std::make_unique<Window>(temporary.filePath("catalog.ini"));
+        main->resize(1150,754);
+        main->show();
+        QVERIFY(QTest::qWaitForWindowExposed(main.get()));
+        auto *api=main->transport().connection().spotify();
+        auto *library=main->findChild<Library *>();
+        auto *rows=main->findChild<QListWidget *>("libraryResults");
+        auto *scope=main->findChild<QComboBox *>("searchScope");
+        auto *field=main->findChild<QLineEdit *>("searchQuery");
+        auto *status=main->findChild<QLabel *>("libraryStatus");
+        QVERIFY(api && library && rows && scope && field && status);
+        QVERIFY(!api->connected() && !main->transport().connection().isEnabled());
+        main->activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(main.get()));
+        click("queue");
+        QCOMPARE(library->page(),Library::Page::Queue);
+        QVERIFY(component("resultsAccount")->isVisible());
+        QVERIFY(!component("addToQueue")->isVisible());
+        snapshot(*main,"15-queue-offline");
+        click("back");
+        QCOMPARE(library->page(),Library::Page::Home);
+        api->connectionChanged(true);
+        const QString id=QString(22,'A');
+        const QString album="spotify:album:"+id;
+        const QString cover="fixture:art";
+        const auto art=Playback::sampleCover();
+        const QStringList titles{"潮汐来信","沿海公路","夜色将至","岛屿以北","玻璃渡船","深蓝航线","晨雾","月光车站","潮间带","最后一盏灯"};
+        const QStringList bands{"Astra Studio","Sea Glass","北岬","Echoes","晚灯"};
+        QHash<QString,QImage> artwork{{cover,art}};
+        SpotifyPage records,music;
+        for (int i=0;i<10;++i) {
+            const auto key=QString::number(i+1).rightJustified(22,'0');
+            const QString image=i==0 ? cover : "fixture:"+key;
+            if (i>0) {
+                QImage icon(160,160,QImage::Format_RGB32);
+                QPainter p(&icon);
+                p.setRenderHint(QPainter::Antialiasing);
+                QLinearGradient sky(0,0,120,160);
+                sky.setColorAt(0,QColor::fromHsv((i*63+82)%360,124,249));
+                sky.setColorAt(1,QColor::fromHsv((i*63+12)%360,206,115));
+                p.fillRect(icon.rect(),sky);
+                p.setPen(Qt::NoPen);
+                p.setBrush(QColor(254,233,202,210));
+                p.drawEllipse(17+(i*33)%70,11+(i*13)%58,43+i*3,43+i*3);
+                p.setBrush(QColor(18,23,54,103));
+                for (int j=0;j<3;++j)
+                    p.drawEllipse((i*91+j*128)%223-193,68+j*25,315,250);
+                p.end();
+                artwork.insert(image,icon);
+            }
+            SpotifyItem song{titles[i],"Astra Studio","潮间带","spotify:track:"+key,image,124000+i*11100};
+            song.albumUri=album;
+            song.position=i;
+            song.playable=i!=4;
+            music.items<<song;
+            records.items<<SpotifyItem{titles[i],"Astra Studio",{},"spotify:album:"+key,image};
+        }
+        music.total=10;
+        records.nextOffset=10;
+        records.total=14;
+        auto deliver=[&](const SpotifyPage &page){
+            api->pageReady(page);
+            for (auto it=artwork.cbegin();it!=artwork.cend();++it) api->coverReady(it.key(),it.value());
+            QCoreApplication::processEvents();
+        };
+        auto browse=[&](const QString &name){
+            const QSignalBlocker offline(api);
+            click(name);
+        };
+        click("nav1");
+        scope->setCurrentIndex(2);
+        field->setText("Astra Studio");
+        browse("searchSubmit");
+        deliver(records);
+        QCOMPARE(rows->count(),10);
+        QVERIFY(component("nextPage")->isEnabled());
+        QVERIFY(!component("addToQueue")->isVisible());
+        snapshot(*library,"16-album-search");
+        browse("nextPage");
+        deliver({records.items.mid(0,4),-1,14});
+        QVERIFY(!component("nextPage")->isEnabled());
+        QVERIFY(status->text().contains("11"));
+        browse("previousPage");
+        deliver(records);
+        rows->setCurrentRow(8);
+        rows->scrollToItem(rows->currentItem());
+        QCoreApplication::processEvents();
+        const int scroll=rows->verticalScrollBar()->value();
+        QVERIFY(scroll>0);
+        browse("openResult");
+        QCOMPARE(library->page(),Library::Page::Album);
+        QVERIFY(component("playCollection")->isVisible());
+        deliver(music);
+        QVERIFY(component("addToQueue")->isEnabled());
+        QVERIFY(!component("showAlbum")->isVisible());
+        snapshot(*library,"17-album");
+        rows->setCurrentRow(4);
+        QVERIFY(!component("addToQueue")->isEnabled());
+        QVERIFY(!component("openResult")->isEnabled());
+        rows->setCurrentRow(2);
+        QTest::keyClick(main.get(),Qt::Key_Left,Qt::AltModifier);
+        QCOMPARE(library->page(),Library::Page::Search);
+        QCOMPARE(scope->currentIndex(),2);
+        QCOMPARE(field->text(),"Astra Studio");
+        QCOMPARE(rows->currentRow(),8);
+        QCOMPARE(rows->verticalScrollBar()->value(),scroll);
+        QTest::keyClick(main.get(),Qt::Key_K,Qt::ControlModifier);
+        QCOMPARE(scope->currentIndex(),2);
+        QCOMPARE(field->selectedText(),"Astra Studio");
+        {
+            const QSignalBlocker offline(api);
+            QTest::keyClick(main.get(),Qt::Key_J,Qt::ControlModifier);
+        }
+        QCOMPARE(library->page(),Library::Page::Queue);
+        SpotifyPage queue=music;
+        queue.current=music.items.first();
+        queue.items.removeFirst();
+        for (int i=0;i<queue.items.size();++i) {
+            queue.items[i].artist=bands[(i+1)%bands.size()];
+            queue.items[i].album=titles[(i+5)%titles.size()];
+        }
+        queue.items.append(queue.items.first());
+        deliver(queue);
+        QEvent leave(QEvent::Leave);
+        QCoreApplication::sendEvent(rows->viewport(),&leave);
+        QCOMPARE(rows->count(),10);
+        QVERIFY(status->text().contains("正在播放"));
+        QVERIFY(component("showAlbum")->isVisible());
+        snapshot(*library,"18-queue");
+        QSignalSpy failed(api,&SpotifyClient::errorOccurred);
+        rows->setFocus();
+        QTest::keyClick(rows,Qt::Key_Return,Qt::ControlModifier);
+        QCOMPARE(failed.count(),1);
+        QVERIFY(!main->transport().connection().isEnabled());
+        if (auto *toast=component("timingNotice")) toast->hide();
+        main->resize(390,570);
+        QCoreApplication::processEvents();
+        QVERIFY(!component("showAlbum")->geometry().intersects(component("addToQueue")->geometry()));
+        QVERIFY(component("openResult")->geometry().right()<library->width());
+        snapshot(*library,"19-queue-narrow");
+        rows->setCurrentRow(2);
+        browse("showAlbum");
+        deliver(music);
+        QCOMPARE(library->page(),Library::Page::Album);
+        snapshot(*library,"20-album-narrow");
+        click("back");
+        QCOMPARE(library->page(),Library::Page::Queue);
+        QCOMPARE(rows->currentRow(),2);
+        browse("refreshList");
+        api->pageFailed(QStringLiteral("设备暂不可用"));
+        QCOMPARE(status->text(),QStringLiteral("设备暂不可用"));
+        QVERIFY(component("refreshList")->isEnabled());
+        click("back");
+        QCOMPARE(library->page(),Library::Page::Search);
+        QCOMPARE(rows->currentRow(),8);
+        for (auto it=artwork.cbegin();it!=artwork.cend();++it) api->coverReady(it.key(),it.value());
+        QCoreApplication::processEvents();
+        QVERIFY(rows->viewport()->rect().contains(rows->visualItemRect(rows->currentItem()).center()));
+        snapshot(*main,"21-search-narrow");
+        main->resize(1150,754);
+        browse("nav2");
+        deliver({{SpotifyItem{"晨间漫步","Astra Studio",{},"spotify:playlist:"+id,cover}}});
+        browse("openResult");
+        deliver(music);
+        QCOMPARE(library->page(),Library::Page::Playlist);
+        QVERIFY(component("playCollection")->isEnabled());
+        QVERIFY(component("showAlbum")->isVisible());
+        api->connectionChanged(false);
+        QCOMPARE(rows->count(),0);
+        QVERIFY(!component("playCollection")->isVisible());
+        api->pageReady(music);
+        QCOMPARE(rows->count(),0);
+        click("back");
+        QCOMPARE(library->page(),Library::Page::Home);
+        QVERIFY(!api->connected() && !main->transport().connection().isEnabled());
     }
     void followAndSidebar()
     {

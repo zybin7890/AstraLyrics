@@ -136,6 +136,9 @@ QList<SpotifyItem> SpotifyCache::read(Shelf key) {
         result.append({item.value("title").toString(),item.value("artist").toString(),
                        item.value("album").toString(),uri,allowed(QUrl(image))?image:QString(),
                        item.value("duration").toInteger()});
+        const auto albumUri=item.value("albumUri").toString();
+        if (spotify_data::validUri(albumUri,"album")) result.last().albumUri=albumUri;
+        result.last().playable=item.value("playable").toBool(true);
         if (result.size()>=20) break;
     }
     return result;
@@ -146,7 +149,8 @@ void SpotifyCache::write(Shelf key,const QList<SpotifyItem> &items) {
     QJsonArray array;
     for (const auto &item:items) {
         array.append(QJsonObject{{"uri",item.uri},{"title",item.title},{"artist",item.artist},
-            {"album",item.album},{"image",item.imageUrl},{"duration",item.duration}});
+            {"album",item.album},{"image",item.imageUrl},{"duration",item.duration},
+            {"albumUri",item.albumUri},{"playable",item.playable}});
         if (array.size()>=20) break;
     }
     QSaveFile out(name);

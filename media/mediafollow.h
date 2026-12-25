@@ -14,6 +14,7 @@ struct MediaTrack {
     bool canSeek = false, canToggle = false, canNext = false, canPrevious = false;
     QImage cover;
     QString uri, coverUrl;
+    double speed = 1.;
 };
 Q_DECLARE_METATYPE(MediaTrack)
 

@@ -79,7 +79,7 @@ private:
     std::array<Tool*,4> navigation;
     QList<Tool*> pins;
     Tool *menuTool,*minimize,*maximize,*closeTool,*account,*back,*home;
-    Tool *recent,*nowTool,*libraryToggle,*hidePanel,*expandPanel,*heart;
+    Tool *recent,*nowTool,*queueTool,*libraryToggle,*hidePanel,*expandPanel,*heart;
     Tool *prev,*toggle,*next,*mixTool,*repeatTool,*mute,*connectTool;
     Tool *caption,*apple,*fullscreen,*dots,*desktop,*island,*translate,*offset,*edit,*customize,*import,*share;
     TrackBar *seek,*loudness;
@@ -89,6 +89,8 @@ private:
     void setupControls();
     void toggleSidebar();
     void focusSearch();
+    void showQueue();
+    void navigateBack();
     void setupShortcuts();
     void configureGlobalKeys();
     void runCommand(int command);

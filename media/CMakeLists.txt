@@ -1,5 +1,6 @@
 add_library(AstraMedia STATIC mediafollow.cpp mediafollow.h mediabackend.h clock.c
     spotifyclient.cpp spotifyclient.h spotifydata.cpp spotifydata.h spotifycache.cpp spotifycache.h tokenstore.cpp
+    soloist.cpp soloist.h soloistpanel.cpp
     lyricslookup.cpp lyricslookup.h chineselyrics.cpp chineselyrics.h)
 target_link_libraries(AstraMedia PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::Widgets PRIVATE Qt6::Concurrent)
 target_include_directories(AstraMedia PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -26,7 +27,10 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test_media.cpp")
     else()
         target_link_libraries(test_media PRIVATE Qt6::DBus)
     endif()
-    add_test(NAME media_unit COMMAND test_media clock spotify shelves lyrics)
+    add_test(NAME media_unit COMMAND test_media clock spotify browse shelves lyrics)
+    add_executable(test_soloist test_soloist.cpp)
+    target_link_libraries(test_soloist PRIVATE AstraMedia Qt6::Test)
+    add_test(NAME media_soloist COMMAND test_soloist)
     add_executable(test_chineselyrics test_chineselyrics.cpp)
     target_link_libraries(test_chineselyrics PRIVATE AstraMedia)
     add_test(NAME lyrics_sources COMMAND test_chineselyrics)

@@ -12,7 +12,7 @@ int main(int argc, char **argv)
     QApplication app(argc,argv);
     QCoreApplication::setOrganizationName("AstraSuite");
     QCoreApplication::setApplicationName("AstraLyrics");
-    QCoreApplication::setApplicationVersion("1.0.0");
+    QCoreApplication::setApplicationVersion("1.1.0");
     QApplication::setApplicationDisplayName("Astra Lyrics");
     QThreadPool::globalInstance()->start([] { Lyrics::Playback::sampleCover(); });
     QApplication::setWindowIcon(QIcon(":/astra/app.png"));

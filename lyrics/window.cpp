@@ -127,7 +127,7 @@ Window::Window(const QString &path)
                     refresh();
                 }
             }
-        } else {
+        } else if (view!=View::Home || library->page()==Library::Page::Home) {
             holdingHome=false;
             showHome();
         }
@@ -157,8 +157,13 @@ Window::Window(const QString &path)
         if (acknowledgment) toastText(state ? QStringLiteral("已保存到已点赞的歌曲") : QStringLiteral("已从已点赞的歌曲移除"));
     });
     connect(service,&SpotifyClient::connectionChanged,this,[this](bool connected){
-        if (!connected) {volume=-1;shuffle=false;repeat="off";}
+        if (!connected && !service->soloistActive()) {volume=-1;shuffle=false;repeat="off";}
         if (connected && play.mode()!=Playback::Mode::Follow) play.setFollow(true);
+        refresh();
+    });
+    connect(service,&SpotifyClient::soloistChanged,this,[this](bool){
+        changeVolume.stop();
+        volume=-1;shuffle=false;repeat="off";
         refresh();
     });
     connect(service,&SpotifyClient::errorOccurred,this,&Window::toastText);
@@ -271,11 +276,7 @@ void Window::setupControls()
     closeTool->danger=true;
     maximize=tool("maximize","square",{},QStringLiteral("最大化或还原"),[this]{toggleMaximized();},14);
     minimize=tool("minimize","minus",{},QStringLiteral("最小化"),[this]{showMinimized();},16);
-    back=tool("back","chevron-left",{},QStringLiteral("返回"),[this]{
-        if (isFullScreen()) enterFullscreen();
-        else if (view==View::Apple) showSong(false);
-        else showHome();
-    },22);
+    back=tool("back","chevron-left",{},QStringLiteral("返回\tAlt+←"),[this]{navigateBack();},22);
     home=tool("home","house",{},QStringLiteral("主页"),[this]{showHome();},19);
     account=tool("account","headphones",QStringLiteral("连接 Spotify"),QStringLiteral("Spotify 账户与设置"),[this]{
         if (service->connected()) showProfile(); else play.connection().showSpotifySettings(this);
@@ -295,12 +296,13 @@ void Window::setupControls()
         layoutUi();
     },21);
     nowTool=tool("nowPanel","picture-in-picture-2",{},QStringLiteral("正在播放与同步歌词\tCtrl+4"),[this]{toggleSidebar();},19);
+    queueTool=tool("queue","list-ordered",{},QStringLiteral("播放队列\tCtrl+J"),[this]{showQueue();},19);
     hidePanel=tool("closePanel","x",{},QStringLiteral("收起正在播放"),[this]{toggleSidebar();},17);
     expandPanel=tool("expandPanel","expand",{},QStringLiteral("展开歌词"),[this]{showSong(false);},16);
     heart=tool("saveTrack","heart",{},QStringLiteral("添加到已点赞的歌曲"),[this]{
         if (!currentUri.isEmpty()) service->saveTrack(currentUri,!saved);
     },19);
-    for (auto *button:{nowTool,heart}) {button->green=true;button->setCheckable(true);}
+    for (auto *button:{nowTool,queueTool,heart}) {button->green=true;button->setCheckable(true);}
     const QStringList icons={"house","search","list-music","heart"};
     const QStringList labels={QStringLiteral("主页"),QStringLiteral("搜索"),QStringLiteral("歌单"),QStringLiteral("已点赞的歌曲")};
     for (int i=0;i<4;++i) {
@@ -361,7 +363,9 @@ void Window::setupControls()
     loudness->setObjectName("volume");
     changeVolume.setInterval(160);
     changeVolume.setSingleShot(true);
-    connect(&changeVolume,&QTimer::timeout,this,[this]{if (volume>=0 && service->connected()) service->setVolume(volume);});
+    connect(&changeVolume,&QTimer::timeout,this,[this]{
+        if (volume>=0 && (service->connected() || service->soloistActive())) service->setVolume(volume);
+    });
     connect(loudness,&TrackBar::committed,this,[this](int v){volume=v;resetMediaVolume();});
 }
 
@@ -387,6 +391,8 @@ void Window::setupShortcuts()
     command(QKeySequence("Ctrl+2"),[this]{showSong(true);});
     command(QKeySequence("Ctrl+4"),[this]{toggleSidebar();});
     command(QKeySequence("Ctrl+K"),[this]{focusSearch();});
+    command(QKeySequence("Ctrl+J"),[this]{showQueue();});
+    command(QKeySequence("Alt+Left"),[this]{navigateBack();});
     command(QKeySequence("Ctrl+3"),[this]{showHome();});
     command(QKeySequence("Ctrl+T"),[this]{translate->click();});
     command(QKeySequence("Ctrl+F"),[this]{if (view==View::Home) focusSearch();else showFind();});
@@ -396,8 +402,7 @@ void Window::setupShortcuts()
     command(QKeySequence(Qt::Key_Escape),[this]{
         if (isFullScreen()) enterFullscreen();
         else if (canvas->browsing()) canvas->returnToSong();
-        else if (view==View::Apple) showSong(false);
-        else if (view!=View::Home || library->page()!=Library::Page::Home) showHome();
+        else navigateBack();
     });
     command(QKeySequence("Ctrl++"),[this]{setLyricSize(2);});
     command(QKeySequence("Ctrl+="),[this]{setLyricSize(2);});
@@ -548,7 +553,28 @@ void Window::focusSearch()
     if (globalSearch->isVisible()) {
         globalSearch->setFocus(Qt::ShortcutFocusReason);
         globalSearch->selectAll();
-    } else library->go(Library::Page::Search);
+    } else library->focusSearch();
+}
+
+void Window::showQueue()
+{
+    if (view!=View::Home) showHome();
+    holdingHome=true;
+    if (library->page()==Library::Page::Queue) library->goBack();
+    else library->go(Library::Page::Queue);
+}
+
+void Window::navigateBack()
+{
+    if (isFullScreen()) enterFullscreen();
+    else if (view==View::Apple) showSong(false);
+    else if (view!=View::Home) {
+        holdingHome=true;
+        view=View::Home;
+        look.theater=false;
+        hideTools=false;
+        refresh();
+    } else if (library->page()!=Library::Page::Home) library->goBack();
 }
 
 void Window::toggleSidebar()
@@ -617,9 +643,9 @@ void Window::setLyricSize(int delta)
 void Window::refresh()
 {
     const bool remote=play.mode()==Playback::Mode::Follow;
-    const bool linked=service->connected() && remote;
+    const bool linked=(service->connected() || service->soloistActive()) && remote;
     const bool immersion=view==View::Apple;
-    const auto uri=linked && play.track().uri.startsWith("spotify:track:") ? play.track().uri : QString();
+    const auto uri=service->connected() && remote && play.track().uri.startsWith("spotify:track:") ? play.track().uri : QString();
     if (currentUri!=uri) {
         currentUri=uri;
         saved=false;
@@ -631,6 +657,7 @@ void Window::refresh()
     heart->setGlyph(saved ? "circle-check" : "heart");
     heart->setHint(saved?QStringLiteral("从已点赞的歌曲移除"):QStringLiteral("添加到已点赞的歌曲"));
     recent->setChecked(view==View::Home && library->page()==Library::Page::Recent);
+    queueTool->setChecked(view==View::Home && library->page()==Library::Page::Queue);
     prev->setEnabled(play.canPrevious());
     next->setEnabled(play.canNext());
     prev->setHint(remote?QStringLiteral("上一首"):QStringLiteral("上一行"));
@@ -653,7 +680,8 @@ void Window::refresh()
     fullscreen->setGlyph(isFullScreen()?"shrink":"expand");
     maximize->setGlyph(isMaximized()?"copy":"square");
     share->setEnabled(!play.document().lines.isEmpty());
-    account->setText(service->connected() ? QStringLiteral("Spotify 已连接") :
+    account->setText(service->soloistActive() ? QStringLiteral("Soloist 已连接") :
+                     service->connected() ? QStringLiteral("Spotify 已连接") :
                      remote && play.track().available ? QStringLiteral("本机媒体") : QStringLiteral("连接 Spotify"));
     for (int i=0;i<4;++i) navigation[i]->setChecked(view==View::Home &&
          (int(library->page())==i || (library->page()==Library::Page::Playlist && i==2)));

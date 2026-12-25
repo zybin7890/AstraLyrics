@@ -2,7 +2,7 @@
 
 ## Windows 11 x64
 
-发行构建采用 CMake、Ninja、WinLibs GCC 16.2 和 Qt 6.9.2 MinGW x64。自有代码采用 C23 和 C++26。请使用匹配架构的 GCC 和 Qt，将 CMake、Ninja、GCC 放进 PATH。Spotify 使用 Windows 系统媒体会话和可选的 Web API。离线单元测试不需要账号或 Client ID。
+发行构建采用 CMake、Ninja、WinLibs GCC 16.2 和 Qt 6.9.2 MinGW x64。自有代码采用 C23 和 C++26。请使用匹配架构的 GCC 和 Qt，将 CMake、Ninja、GCC 放进 PATH。Spotify 使用 Windows 系统媒体会话、可选的 Web API 和可选的 Soloist 本机控制程序。测试使用独立的模拟进程，无需安装 Soloist。离线单元测试不需要账号或 Client ID。
 
 在 PowerShell 7 中设置 `QT_ROOT` 为 Qt 前缀目录，其中包含 bin、lib、plugins 和 translations。安装包需要 Inno Setup 6，压缩便携包需要 7-Zip。把 ISCC.exe 加入 PATH 或显式传入 `-Iscc`。
 
