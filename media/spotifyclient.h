@@ -1,5 +1,6 @@
 #pragma once
 #include "mediafollow.h"
+#include <QHash>
 #include <QList>
 #include <memory>
 
@@ -39,6 +40,8 @@ public:
     void requestCover(const QString &url, int size=256);
     void saveTrack(const QString &uri, bool save);
     void checkSaved(const QString &uri);
+    void checkAlbums(const QStringList &uris);
+    void saveAlbum(const QString &uri, bool save);
     void search(const QString &query, SpotifySearch type=SpotifySearch::Track, int offset=0);
     void artistAlbums(const QString &uri, SpotifyReleases group, int offset=0);
     void artistProfile(const QString &uri);
@@ -73,6 +76,9 @@ signals:
     void playlistsReady(const QList<SpotifyItem> &items);
     void coverReady(const QString &url, const QImage &image);
     void savedChanged(const QString &uri, bool saved);
+    void albumStatesReady(const QHash<QString,bool> &states);
+    void albumStatesFailed(const QStringList &uris,const QString &message);
+    void albumSaveFinished(const QString &uri,bool saved,const QString &error);
     void devicesReady(const QList<SpotifyDevice> &items);
     void updated(const MediaTrack &track);
     void playbackOptions(int volume, bool shuffle, const QString &repeatMode);

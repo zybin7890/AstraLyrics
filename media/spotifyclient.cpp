@@ -511,6 +511,22 @@ void SpotifyClient::saveTrack(const QString &uri,bool save) {
     if (!validUri(uri,"track")) {emit errorOccurred("无效的歌曲地址");return;}
     d->api(save?"PUT":"DELETE","/me/library?uris="+encoded(uri),{},[this,uri,save](const auto &){emit savedChanged(uri,save);});
 }
+void SpotifyClient::checkAlbums(const QStringList &uris) {
+    const auto path=albumLibraryPath(uris,true);
+    if (path.isEmpty()) { emit albumStatesFailed(uris,"请选择有效的专辑。"); return; }
+    d->api("GET",path,{},[this,uris](const QJsonObject &data){
+        const auto states=albumStates(uris,data);
+        if (states.isEmpty()) emit albumStatesFailed(uris,"未能确认专辑收藏状态。");
+        else emit albumStatesReady(states);
+    },false,[this,uris](const QString &error){emit albumStatesFailed(uris,error);});
+}
+void SpotifyClient::saveAlbum(const QString &uri,bool save) {
+    const auto path=albumLibraryPath({uri},false);
+    if (path.isEmpty()) { emit albumSaveFinished(uri,save,"无效的专辑地址。"); return; }
+    d->api(save?"PUT":"DELETE",path,{},[this,uri,save](const auto &){
+        emit albumSaveFinished(uri,save,{});
+    },false,[this,uri,save](const QString &error){emit albumSaveFinished(uri,save,error);});
+}
 void SpotifyClient::showSettings(QWidget *parent){d->show(parent);}
 void SpotifyClient::setEnabled(bool enabled){
     d->active=enabled;

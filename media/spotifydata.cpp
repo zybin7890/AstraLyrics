@@ -133,6 +133,22 @@ QString enqueuePath(const QString &uri) {
     if (!validUri(uri,"track") && !validUri(uri,"episode")) return {};
     return "/me/player/queue?uri="+encoded(uri);
 }
+QString albumLibraryPath(const QStringList &uris,bool check) {
+    if (uris.isEmpty() || uris.size()>(check?40:1)) return {};
+    for (const auto &uri:uris) if (!validUri(uri,"album")) return {};
+    return (check?QStringLiteral("/me/library/contains?uris="):QStringLiteral("/me/library?uris="))
+        + encoded(uris.join(','));
+}
+QHash<QString,bool> albumStates(const QStringList &uris,const QJsonObject &response) {
+    const auto values=response.value("items").toArray();
+    if (values.size()!=uris.size()) return {};
+    QHash<QString,bool> states;
+    for (int i=0;i<uris.size();++i) {
+        if (!values.at(i).isBool()) return {};
+        states.insert(uris.at(i),values.at(i).toBool());
+    }
+    return states;
+}
 QJsonObject playbackBody(const QString &uri,int position) {
     if (validUri(uri,"track")) return {{"uris",QJsonArray{uri}}};
     if (!validUri(uri,"playlist") && !validUri(uri,"album")) return {};

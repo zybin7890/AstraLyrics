@@ -30,7 +30,7 @@
 namespace Lyrics {
 namespace {
 constexpr int Songs=0,LyricSearch=1,Albums=2,Artists=3;
-enum ItemRole { SongTitle=Qt::UserRole+1, Artist, Album, Duration, Available, Glyph, SongOrder, ArtistLink, Release };
+enum ItemRole { SongTitle=Qt::UserRole+1, Artist, Album, Duration, Available, Glyph, SongOrder, ArtistLink, Release, SavedAlbum };
 
 QString releaseText(const SpotifyItem &album)
 {
@@ -40,6 +40,14 @@ QString releaseText(const SpotifyItem &album)
             album.albumType=="compilation" ? QStringLiteral("合辑") : QStringLiteral("专辑"));
     if (album.trackCount>0) parts<<QStringLiteral("%1 首").arg(album.trackCount);
     return parts.join(QStringLiteral(" · "));
+}
+
+SpotifyItem recordFor(const SpotifyItem &song)
+{
+    if (song.uri.startsWith("spotify:album:")) return song;
+    SpotifyItem album{song.album,song.artist,{},song.albumUri,song.imageUrl};
+    album.artists=song.artists;
+    return album;
 }
 
 void openSpotifyLink(const QString &uri)
@@ -118,7 +126,9 @@ public:
                         p->fontMetrics().elidedText(value,Qt::ElideRight,width));
         };
         if (grid) {
-            text(index.data(SongTitle).toString(),cover.left(),row.bottom()-67,side,15,QFont::DemiBold,selected?green:white());
+            const bool saved=index.data(SavedAlbum).toBool();
+            text(index.data(SongTitle).toString(),cover.left(),row.bottom()-67,side-(saved?21:0),15,QFont::DemiBold,selected?green:white());
+            if (saved) drawGlyph(*p,"circle-check",QRectF(cover.right()-15,row.bottom()-64,16,16),green);
             text(index.data(Release).toString(),cover.left(),row.bottom()-26,side,12,QFont::Normal,white(.63));
         } else {
             text(index.data(SongTitle).toString(),x,row.top()+8,span,15,QFont::DemiBold,selected?green:white());
@@ -455,7 +465,7 @@ Library::Library(Playback &player,QSettings &settings,Style &s,QWidget *parent)
     auto *v=new QVBoxLayout(browser);
     v->setContentsMargins(30,15,30,18);
     v->setSpacing(14);
-    auto *top=new QHBoxLayout;
+    auto *top=collectionActions=new QHBoxLayout;
     top->setSpacing(13);
     collectionArt=label(browser,14);
     collectionArt->setFixedSize(58,58);
@@ -474,7 +484,7 @@ Library::Library(Playback &player,QSettings &settings,Style &s,QWidget *parent)
     top->addLayout(titles,1);
     playAll=new QPushButton(actionIcon("play"),QStringLiteral("全部播放"),browser);
     playAll->setObjectName("playCollection");
-    playAll->setStyleSheet("QPushButton { background:#137747; color:white; border-radius:18px; padding:0 13px; height:36px; font-weight:600; border:1px solid #269160; } QPushButton:hover {background:#18965c;} QPushButton:focus {border:1px solid #9efad1;} QPushButton:disabled {background:#31473d; color:#9bad9f; border-color:#4a5d53;}");
+    playAll->setStyleSheet("QPushButton { background:#137747; color:white; border-radius:18px; padding:0 13px; height:36px; font-weight:600; outline:0; border:1px solid #269160; } QPushButton:hover {background:#18965c;} QPushButton:focus {border:1px solid #9efad1;} QPushButton:disabled {background:#31473d; color:#9bad9f; border-color:#4a5d53;}");
     playAll->setAccessibleName(QStringLiteral("全部播放"));
     playAll->setToolTip(QStringLiteral("在 Spotify 中从头播放"));
     reloadList=new QPushButton(actionIcon("refresh-cw"),{},browser);
@@ -560,7 +570,7 @@ Library::Library(Playback &player,QSettings &settings,Style &s,QWidget *parent)
         if (!listing.items.isEmpty()) coverDelay.start();
     });
     v->addWidget(results,1);
-    auto *bottom=new QHBoxLayout;
+    auto *bottom=resultActions=new QHBoxLayout;
     auto *connectAccount=new QPushButton(QStringLiteral("连接 Spotify"),browser);
     connectAccount->setObjectName("resultsAccount");
     auto *import=new QPushButton(actionIcon("folder-open"),QStringLiteral("本地歌词"),browser);
@@ -619,6 +629,12 @@ Library::Library(Playback &player,QSettings &settings,Style &s,QWidget *parent)
     connect(playAll,&QPushButton::clicked,this,[this]{playContext(collection,0);});
     connect(reloadList,&QPushButton::clicked,this,[this]{
         if (active==Page::Recent) recentItems.clear();
+        if (active==Page::Playlist) {
+            stopScan();
+            playlist.pages.clear();
+            playlist.error.clear();
+        }
+        if (active==Page::Album) checkAlbums({collection},true);
         query();
     });
     auto *refreshKey=new QShortcut(QKeySequence(Qt::Key_F5),browser);
@@ -686,10 +702,19 @@ Library::Library(Playback &player,QSettings &settings,Style &s,QWidget *parent)
         updateHeader();
     });
     connect(service,&SpotifyClient::pageFailed,this,[this](const QString &error){
+        if (scanOffset>=0) {
+            scanOffset=-1;
+            playlist.error=error;
+            renderTracks(int(listing.items.size()));
+            return;
+        }
         if (!searching) return;
         searching=false;
         showInfo(error);
         adjustBrowser();
+        auto *list=static_cast<ResultList *>(results);
+        list->prompt=active==Page::Playlist?QStringLiteral("确认歌单可访问，或点击刷新重试"):QStringLiteral("请稍后重试");
+        list->viewport()->update();
     });
     connect(service,&SpotifyClient::errorOccurred,this,[this](const QString &error){
         if (searching && active==Page::Recent) { showInfo(error); searching=false; adjustBrowser(); }
@@ -699,6 +724,10 @@ Library::Library(Playback &player,QSettings &settings,Style &s,QWidget *parent)
         linked=connected;
         if (!linked) {
             history.clear();
+            stopScan();
+            playlist={};
+            albumStates.clear();
+            pendingAlbums.clear();
             queueRefresh.stop();
             service->cancelList();
         }
@@ -762,10 +791,22 @@ void Library::resizeEvent(QResizeEvent *e)
 void Library::adjustBrowser()
 {
     if (active==Page::Home) return;
+    if (back->styleSheet().isEmpty()) {
+        const auto buttonStyle=QStringLiteral(
+            "QPushButton {background:#253033; border:1px solid #415052; border-radius:18px; padding:0 11px; outline:0;}"
+            "QPushButton:hover {background:#374849; border-color:#697f7a;}"
+            "QPushButton:focus {border:1px solid #95f6cb;} QPushButton:disabled {color:#899b9b; background:#1d2528;}");
+        for (auto *button:{back,next,showArtist,showAlbum,addToQueue,openResult}) {
+            button->setCursor(Qt::PointingHandCursor);
+            button->setFixedHeight(38);
+            button->setStyleSheet(buttonStyle);
+        }
+        for (auto *button:{playAll,reloadList,external}) button->setCursor(Qt::PointingHandCursor);
+    }
     const bool compact=width()<530;
     const bool lyrics=active==Page::Search && scope->currentIndex()==LyricSearch;
     const bool access=linked || (active==Page::Queue && service->soloistActive());
-    const bool pages=!lyrics && active!=Page::Recent && active!=Page::Queue && linked
+    const bool pages=!lyrics && active!=Page::Recent && active!=Page::Queue && linked && !playlist.filtering()
                      && (offset>0 || listing.nextOffset>offset);
     auto *list=static_cast<ResultList *>(results);
     const bool grid=active==Page::Artist || active==Page::SavedAlbums ||
@@ -781,6 +822,21 @@ void Library::adjustBrowser()
                  active==Page::SavedAlbums?QStringLiteral("在 Spotify 收藏的专辑会出现在这里"):
                  active==Page::Artist?QStringLiteral("暂时没有这类作品"):
                  active==Page::Search?QStringLiteral("搜索歌曲、专辑或艺人"):QStringLiteral("这里还没有曲目");
+    if (active==Page::Playlist && linked) {
+        setupPlaylistSearch();
+        if (playlist.filtering()) {
+            if (!playlist.error.isEmpty()) list->prompt=QStringLiteral("未能检索完整歌单，点击重试继续");
+            else if (playlist.nextMissing()>=0) list->prompt=QStringLiteral("正在检索歌单…");
+            else list->prompt=QStringLiteral("没有匹配的曲目，试试其他关键词");
+        }
+        playlistSearch->setPlaceholderText(compact?QStringLiteral("在歌单内搜索"):
+            QStringLiteral("在歌单内搜索歌曲、艺人或专辑    Ctrl+F"));
+        matchCount->setVisible(playlist.filtering() && playlist.error.isEmpty() && !playlist.pages.isEmpty());
+        retryScan->setVisible(!playlist.error.isEmpty() && playlist.filtering());
+    }
+    if (findBar) findBar->setVisible(linked && active==Page::Playlist);
+    if (linked && (active==Page::Album || active==Page::SavedAlbums || active==Page::Artist ||
+                   (active==Page::Search && scope->currentIndex()==Albums))) ensureAlbumControls();
     list->viewport()->update();
     if (auto *btn=browser->findChild<QPushButton*>("resultsAccount")) btn->setVisible(!lyrics && !access);
     if (auto *btn=browser->findChild<QPushButton*>("resultsImport")) btn->setVisible(lyrics);
@@ -808,6 +864,7 @@ void Library::adjustBrowser()
     playAll->setVisible(linked && (active==Page::Playlist || active==Page::Album));
     playAll->setEnabled(collection.playable && !collection.uri.isEmpty());
     playAll->setText(compact ? QString():playAll->accessibleName());
+    playAll->setFixedWidth(compact?38:108);
     scope->setItemText(Songs,compact?QStringLiteral("歌曲"):QStringLiteral("Spotify 歌曲"));
     scope->setItemText(LyricSearch,compact?QStringLiteral("歌词"):QStringLiteral("歌词搜索"));
     scope->setItemText(Albums,compact?QStringLiteral("专辑"):QStringLiteral("Spotify 专辑"));
@@ -815,8 +872,8 @@ void Library::adjustBrowser()
     scope->setFixedWidth(compact?114:150);
     browser->layout()->setContentsMargins(compact?12:30,12,compact?12:30,15);
     browser->layout()->setSpacing(height()<350?6:14);
-    updateHeader();
     refreshSelection();
+    updateHeader();
 }
 
 void Library::layoutHome()
@@ -970,9 +1027,12 @@ void Library::navigate(Page page,const QString &term,int mode,const SpotifyItem 
     else if (!restore && active!=Page::Home && (active!=page || collection.uri!=target.uri)) {
         history.append({active,scope->currentIndex(),offset,results->currentRow(),
                         results->verticalScrollBar()->value(),search->text(),collection,listing,
-                        searching || (active==Page::Queue && queueRefresh.isActive()),group});
+                        searching || (active==Page::Queue && queueRefresh.isActive()),group,playlist});
         if (history.size()>12) history.removeFirst();
     }
+    stopScan();
+    playlist=restore?restore->playlist:Playlist{};
+    resumeRow=-1;
     active=page;
     group=restore?restore->group:SpotifyReleases::All;
     offset=restore ? restore->offset : 0;
@@ -988,6 +1048,10 @@ void Library::navigate(Page page,const QString &term,int mode,const SpotifyItem 
     listing={};
     candidates.clear();
     stack->setCurrentIndex(page==Page::Home ? 0 : 1);
+    if (playlistSearch) {
+        const QSignalBlocker block(playlistSearch);
+        playlistSearch->setText(playlist.term);
+    }
     if (page==Page::Home) refresh();
     else if (page==Page::Search) {
         const QSignalBlocker block(scope);
@@ -997,18 +1061,29 @@ void Library::navigate(Page page,const QString &term,int mode,const SpotifyItem 
     }
     if (!collection.imageUrl.isEmpty()) service->requestCover(collection.imageUrl,224);
     else if (active==Page::Artist && linked && !restore) service->artistProfile(collection.uri);
+    if (linked && active==Page::Album) {
+        ensureAlbumControls();
+        checkAlbums({collection});
+    }
     const bool resume=restore && (linked || (page==Page::Queue && service->soloistActive())) &&
-                      !restore->pending && !restore->listing.items.isEmpty();
+                      !restore->pending && (!restore->listing.items.isEmpty() || !playlist.pages.isEmpty() || page==Page::SavedAlbums);
     if (resume) {
-        searching=true;
         offset=restore->offset;
-        viewTracks(restore->listing);
-    } else if (page!=Page::Search && page!=Page::Home) query();
+        if (playlist.filtering()) renderFilter();
+        else {
+            searching=true;
+            viewTracks(restore->listing);
+        }
+    } else if (page!=Page::Search && page!=Page::Home) {
+        if (restore && page==Page::SavedAlbums) {
+            resumeRow=restore->row;
+            resumeScroll=restore->scroll;
+        }
+        query();
+    }
     emit pageChanged();
     if (resume) {
-        results->setCurrentRow(restore->row);
-        results->verticalScrollBar()->setValue(restore->scroll);
-        if (auto *item=results->currentItem()) results->scrollToItem(item);
+        restoreRow(restore->row,restore->scroll);
         results->setFocus(Qt::BacktabFocusReason);
     } else if (active==Page::Search) focusSearch();
 }
@@ -1041,7 +1116,8 @@ void Library::updateHeader()
     const auto margins=browser->layout()->contentsMargins();
     int room=width()-margins.left()-margins.right()-(image?artSize+13:0);
     if (!external->isHidden()) room-=external->width()+13;
-    if (!playAll->isHidden()) room-=playAll->sizeHint().width()+13;
+    if (!playAll->isHidden()) room-=playAll->width()+13;
+    if (saveCollection && !saveCollection->isHidden()) room-=saveCollection->width()+13;
     if (!reloadList->isHidden()) room-=reloadList->width()+13;
     heading->setText(heading->fontMetrics().elidedText(title,Qt::ElideRight,qMax(40,room)));
     if (!status->toolTip().isEmpty())
@@ -1050,6 +1126,7 @@ void Library::updateHeader()
 
 void Library::refreshSelection()
 {
+    updateAlbumButtons();
     const bool lyrics=active==Page::Search && scope->currentIndex()==LyricSearch;
     const int i=results->currentRow();
     const auto song=listing.items.value(i);
@@ -1137,7 +1214,10 @@ void Library::query()
     else if (active==Page::Artist) service->artistAlbums(collection.uri,group,offset);
     else if (active==Page::Liked) service->likedTracks(offset);
     else if (active==Page::Playlists) service->playlists(offset);
-    else if (active==Page::Playlist) service->playlistTracks(collection.uri,offset);
+    else if (active==Page::Playlist) {
+        if (playlist.pages.contains(offset)) viewTracks(playlist.pages.value(offset));
+        else service->playlistTracks(collection.uri,offset);
+    }
     else if (active==Page::Album) service->albumTracks(collection.uri,offset);
     else if (active==Page::Queue) service->queue();
 }
@@ -1195,10 +1275,13 @@ void Library::loadCovers()
     // A saved-albums page contains up to 50 covers. Fetch the viewport and
     // one row around it, coalescing requests during a scroll.
     const auto visible=results->viewport()->rect().adjusted(0,-100,0,100);
-    for (int i=0;i<listing.items.size() && i<results->count();++i) {
+    int first=0;
+    if (playlist.filtering()) first=qMax(0,results->indexAt({1,1}).row()-2);
+    for (int i=first;i<listing.items.size() && i<results->count();++i) {
         const auto &song=listing.items.at(i);
-        if (song.imageUrl.isEmpty() || requestedCovers.contains(song.imageUrl)) continue;
         auto *entry=results->item(i);
+        if (playlist.filtering() && results->visualItemRect(entry).top()>visible.bottom()) break;
+        if (song.imageUrl.isEmpty() || requestedCovers.contains(song.imageUrl)) continue;
         if (!entry->icon().isNull() || !visible.intersects(results->visualItemRect(entry))) continue;
         requestedCovers.insert(song.imageUrl);
         const bool card=song.uri.startsWith("spotify:album:") || song.uri.startsWith("spotify:artist:");
@@ -1208,14 +1291,53 @@ void Library::loadCovers()
 
 void Library::viewTracks(const SpotifyPage &page)
 {
+    if (active==Page::Playlist && scanOffset>=0) {
+        const int loaded=scanOffset;
+        scanOffset=-1;
+        playlist.pages.insert(loaded,page);
+        renderFilter(loaded);
+        return;
+    }
     if (!searching || active==Page::Home || (active==Page::Search && scope->currentIndex()==LyricSearch)) return;
     searching=false;
+    if (active==Page::Playlist) {
+        playlist.pages.insert(offset,page);
+        if (playlist.filtering()) {renderFilter();return;}
+    }
     listing=page;
+    if (active==Page::SavedAlbums) {
+        for (const auto &album:listing.items) if (!pendingAlbums.contains(album.uri))
+            albumStates.insert(album.uri,AlbumState::Saved);
+    } else if (active==Page::Artist || (active==Page::Search && scope->currentIndex()==Albums)) {
+        checkAlbums(listing.items);
+    }
+    renderTracks();
+    if (active==Page::SavedAlbums && resumeRow>=0) {
+        restoreRow(resumeRow,resumeScroll);
+        resumeRow=-1;
+    }
+}
+
+void Library::markAlbums()
+{
+    for (int i=0;i<listing.items.size() && i<results->count();++i) {
+        const auto &uri=listing.items.at(i).uri;
+        if (!uri.startsWith("spotify:album:")) continue;
+        const auto state=albumStates.value(uri);
+        results->item(i)->setData(SavedAlbum,state==AlbumState::Saved || state==AlbumState::Removing);
+    }
+    updateAlbumButtons();
+}
+
+void Library::renderTracks(int first)
+{
     const auto &songs=listing.items;
-    results->clear();
-    requestedCovers.clear();
-    coverDelay.stop();
-    for (int i=0;i<songs.size();++i) {
+    if (first==0) {
+        results->clear();
+        requestedCovers.clear();
+        coverDelay.stop();
+    }
+    for (int i=first;i<songs.size();++i) {
         const auto &song=songs[i];
         const bool album=song.uri.startsWith("spotify:album:"), playlist=song.uri.startsWith("spotify:playlist:");
         const bool profile=song.uri.startsWith("spotify:artist:");
@@ -1225,20 +1347,31 @@ void Library::viewTracks(const SpotifyPage &page)
         const auto artist=type.isEmpty()?song.artist : song.artist.isEmpty()?type : type+"   ·   "+song.artist;
         const auto time=!song.playable ? QStringLiteral("不可用") : album ? song.releaseDate.left(4) :
                         song.duration>0 ? clockText(song.duration) : QString();
-        auto *row=new QListWidgetItem(song.title+"\n"+artist,results);
+        auto *row=new QListWidgetItem(song.title+"\n"+artist);
         row->setData(SongTitle,song.title);
         row->setData(Artist,artist);
         row->setData(ArtistLink,linked && !song.artists.isEmpty() && !(active==Page::Artist &&
                     song.artists.size()==1 && song.artists.first().uri==collection.uri));
-        if (album) row->setData(Release,releaseText(song));
+        if (album) {
+            row->setData(Release,releaseText(song));
+            row->setData(SavedAlbum,albumStates.value(song.uri)==AlbumState::Saved);
+        }
         if (active==Page::Album) row->setData(SongOrder,(song.position<0?offset+i:song.position)+1);
         else row->setData(Album,song.album);
         row->setData(Duration,time);
         row->setData(Available,song.playable);
         row->setData(Glyph,profile?"mic":playlist?"list-music":album || active==Page::Album?"disc-3":episode?"radio":"music");
         row->setToolTip(song.title+"\n"+artist+(song.album.isEmpty()?QString():"\n"+song.album)+(album?"\n"+releaseText(song):QString()));
+        results->addItem(row);
     }
-    if (active==Page::Queue) {
+    if (playlist.filtering()) {
+        const int missing=playlist.nextMissing();
+        if (!playlist.error.isEmpty()) showInfo(playlist.error);
+        else if (missing>=0) showInfo(QStringLiteral("正在检索歌单   ·   已读取 %1 项").arg(playlist.loaded()));
+        else showInfo(QStringLiteral("已检索 %1 项").arg(playlist.loaded()));
+        status->setToolTip(status->text());
+        matchCount->setText(QStringLiteral("匹配 %1 项").arg(songs.size()));
+    } else if (active==Page::Queue) {
         const auto &now=listing.current;
         if (!now.imageUrl.isEmpty()) service->requestCover(now.imageUrl,140);
         QString text=songs.isEmpty()?QStringLiteral("队列为空"):QStringLiteral("接下来 %1 项").arg(songs.size());
@@ -1271,7 +1404,7 @@ void Library::viewTracks(const SpotifyPage &page)
         showInfo(info);
         if (active==Page::Album || active==Page::Playlist) status->setToolTip(info);
     }
-    if (!songs.isEmpty()) results->setCurrentRow(0);
+    if (!first && !songs.isEmpty()) results->setCurrentRow(0);
     adjustBrowser();
     if (!songs.isEmpty()) QTimer::singleShot(0,this,&Library::loadCovers);
 }
@@ -1304,9 +1437,7 @@ void Library::playContext(const SpotifyItem &item,int position)
 void Library::openAlbum(const SpotifyItem &song)
 {
     if (song.albumUri.isEmpty()) return;
-    SpotifyItem album{song.album,song.artist,{},song.albumUri,song.imageUrl};
-    album.artists=song.artists;
-    navigate(Page::Album,{},Songs,album);
+    navigate(Page::Album,{},Songs,recordFor(song));
 }
 
 void Library::openArtists(const QList<SpotifyArtist> &artists,const QString &fallback,const QPoint &where)
@@ -1409,6 +1540,7 @@ void Library::viewMenu(const QPoint &pt)
 void Library::itemActions(const SpotifyItem &item,const QPoint &where)
 {
     QMenu menu(this);
+    menu.setObjectName("libraryItemMenu");
     const bool track=item.uri.startsWith("spotify:track:");
     const bool episode=item.uri.startsWith("spotify:episode:");
     const bool container=item.uri.startsWith("spotify:playlist:") || item.uri.startsWith("spotify:album:");
@@ -1424,6 +1556,24 @@ void Library::itemActions(const SpotifyItem &item,const QPoint &where)
             menu.addAction(actionIcon("list-plus"),QStringLiteral("加入播放队列"),this,[this,item]{enqueue(item);})->setEnabled(item.playable);
         if (linked && !item.albumUri.isEmpty() && active!=Page::Album)
             menu.addAction(actionIcon("disc-3"),QStringLiteral("查看专辑"),this,[this,item]{openAlbum(item);});
+    }
+    if (linked && (item.uri.startsWith("spotify:album:") || active==Page::Album || !item.albumUri.isEmpty())) {
+        const auto album=active==Page::Album?collection:recordFor(item);
+        ensureAlbumControls();
+        auto *save=menu.addAction(QStringLiteral("收藏专辑"),this,[this,album]{toggleAlbum(album);});
+        save->setObjectName("menuSaveAlbum");
+        auto sync=[this,uri=album.uri,save]{
+            const auto action=albumAction(uri);
+            save->setText(action.hint);
+            save->setIcon(actionIcon(action.icon));
+            save->setEnabled(action.enabled && linked);
+        };
+        connect(service,&SpotifyClient::albumStatesReady,&menu,sync);
+        connect(service,&SpotifyClient::albumStatesFailed,&menu,sync);
+        connect(service,&SpotifyClient::albumSaveFinished,&menu,sync);
+        connect(service,&SpotifyClient::connectionChanged,&menu,sync);
+        checkAlbums({album});
+        sync();
     }
     if (linked && !item.artists.isEmpty()) {
         if (item.artists.size()==1) {

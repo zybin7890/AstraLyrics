@@ -1,7 +1,7 @@
 add_library(AstraLyricDocument STATIC timecode.c document.cpp)
 target_include_directories(AstraLyricDocument PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(AstraLyricDocument PUBLIC Qt6::Core)
-add_library(AstraLyricUI STATIC playback.cpp surface.cpp canvas.cpp floating.cpp library.cpp sources.cpp window.cpp layout.cpp panels.cpp editor.cpp)
+add_library(AstraLyricUI STATIC playback.cpp surface.cpp canvas.cpp floating.cpp library.cpp collection.cpp sources.cpp window.cpp layout.cpp panels.cpp editor.cpp)
 target_link_libraries(AstraLyricUI PUBLIC AstraLyricDocument Qt6::Widgets Qt6::Network AstraMedia)
 if(WIN32)
     target_link_libraries(AstraLyricUI PRIVATE user32 dwmapi)

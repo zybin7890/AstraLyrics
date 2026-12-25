@@ -4,8 +4,10 @@
 #include "surface.h"
 #include <spotifyclient.h>
 #include <lyricslookup.h>
+#include <QMap>
 
 class QComboBox;
+class QHBoxLayout;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -24,6 +26,8 @@ public:
     void go(Page page, const QString &query = {}, bool lyrics = false);
     void goBack();
     void focusSearch();
+    bool focusPlaylistSearch();
+    bool clearPlaylistSearch();
     void refresh();
     void searchSpotify(const QString &term);
     void openArtists(const QList<SpotifyArtist> &artists,const QString &fallback,const QPoint &where);
@@ -74,6 +78,14 @@ private:
     bool searching = false, linked = false;
     SpotifyItem collection;
     SpotifyPage listing;
+    struct Playlist {
+        QMap<int,SpotifyPage> pages;
+        QString term, error;
+        int row=-1, scroll=0;
+        int nextMissing() const;
+        int loaded() const;
+        bool filtering() const { return !term.isEmpty(); }
+    } playlist;
     struct Location {
         Page page;
         int scope,offset,row,scroll;
@@ -82,7 +94,34 @@ private:
         SpotifyPage listing;
         bool pending;
         SpotifyReleases group;
+        Playlist playlist;
     };
+    QHBoxLayout *collectionActions, *resultActions;
+    QLineEdit *playlistSearch=nullptr;
+    QPushButton *retryScan=nullptr;
+    QLabel *matchCount=nullptr;
+    QWidget *findBar=nullptr;
+    QTimer scanDelay;
+    int scanOffset=-1;
+    int resumeRow=-1, resumeScroll=0;
+    enum class AlbumState { Unknown, Checking, Absent, Saved, Adding, Removing, Retry };
+    QHash<QString,AlbumState> albumStates;
+    QHash<QString,SpotifyItem> pendingAlbums;
+    QPushButton *saveCollection=nullptr, *saveSelection=nullptr;
+    struct AlbumAction { QString icon, label, hint; bool enabled; };
+    AlbumAction albumAction(const QString &uri) const;
+    void updateAlbumButtons();
+    void ensureAlbumControls();
+    void checkAlbums(const QList<SpotifyItem> &albums,bool force=false);
+    void toggleAlbum(const SpotifyItem &album);
+    void finishAlbumSave(const QString &uri,bool saved,const QString &error);
+    void markAlbums();
+    void setupPlaylistSearch();
+    void filterPlaylist(const QString &text);
+    void renderFilter(int newPage=-1);
+    void scanNext();
+    void stopScan();
+    void restoreRow(int row,int scroll);
     QList<Location> history;
     QTimer queueRefresh;
     QTimer coverDelay;
@@ -92,6 +131,7 @@ private:
     void refreshSearch();
     void navigate(Page page, const QString &term, int mode, const SpotifyItem &target={}, const Location *restore=nullptr);
     void viewTracks(const SpotifyPage &page);
+    void renderTracks(int first=0);
     void refreshSelection();
     void updateHeader();
     void playContext(const SpotifyItem &item,int position=-1);

@@ -205,6 +205,15 @@ private slots:
         QCOMPARE(rows->count(),10);
         QVERIFY(component("nextPage")->isEnabled());
         QVERIFY(!component("addToQueue")->isVisible());
+        browse("saveAlbum"); // The offline lookup failed. Retry and supply a known state.
+        api->albumStatesReady({{records.items[0].uri,false}});
+        auto *save=main->findChild<QPushButton *>("saveAlbum");
+        QVERIFY(save && save->text().contains("收藏专辑"));
+        browse("saveAlbum");
+        QVERIFY(!save->isEnabled());
+        api->albumSaveFinished(records.items[0].uri,true,{});
+        QVERIFY(save->isChecked() && save->isEnabled());
+        if (auto *toast=component("timingNotice")) toast->hide();
         snapshot(*library,"16-album-search");
         browse("nextPage");
         deliver({records.items.mid(0,4),-1,14});
@@ -221,6 +230,8 @@ private slots:
         QCOMPARE(library->page(),Library::Page::Album);
         QVERIFY(component("playCollection")->isVisible());
         deliver(music);
+        browse("saveCollection");
+        api->albumStatesReady({{records.items[8].uri,false}});
         QVERIFY(component("addToQueue")->isEnabled());
         QVERIFY(!component("showAlbum")->isVisible());
         snapshot(*library,"17-album");
@@ -429,6 +440,9 @@ private slots:
         QVERIFY(status->text().contains("18"));
         api->artistReady(people.items[1]);
         QCOMPARE(title->text(),artists[0]);
+        browse("saveAlbum");
+        api->albumStatesReady({{records.items[0].uri,false}});
+        QVERIFY(main->findChild<QPushButton *>("saveAlbum")->text().contains("收藏专辑"));
         snapshot(*main,"25-artist");
         browse("nextPage");
         deliver({records.items.sliced(2),-1,18});
@@ -518,6 +532,222 @@ private slots:
         QVERIFY(title->text()!=artists[0]);
         click("back");
         QCOMPARE(library->page(),Library::Page::Home);
+        QVERIFY(!api->connected() && !main->transport().connection().isEnabled());
+    }
+    void playlistFilterAndSavedAlbums()
+    {
+        auto original=std::move(main);
+        const auto restore=qScopeGuard([&]{main=std::move(original);});
+        main=std::make_unique<Window>(temporary.filePath("collection.ini"));
+        main->resize(1150,754);
+        main->show();
+        main->activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(main.get()));
+        auto *api=main->transport().connection().spotify();
+        auto *library=main->findChild<Library *>();
+        auto *rows=main->findChild<QListWidget *>("libraryResults");
+        auto *status=main->findChild<QLabel *>("libraryStatus");
+        QVERIFY(api && library && rows && status);
+        QVERIFY(!api->connected() && !main->transport().connection().isEnabled());
+        QVERIFY(!component("playlistSearch") && !component("saveCollection"));
+        // Feed only synthetic pages. The client has no token and cannot issue requests.
+        api->connectionChanged(true);
+        auto browse=[&](const QString &name){
+            const QSignalBlocker block(api);
+            click(name);
+        };
+        const QString cover="fixture:album", artist="spotify:artist:"+QString(22,'A');
+        const auto image=Playback::sampleCover();
+        auto deliver=[&](const SpotifyPage &page){
+            api->pageReady(page);
+            api->coverReady(cover,image);
+            QCoreApplication::processEvents();
+            QEvent leave(QEvent::Leave);
+            QCoreApplication::sendEvent(rows->viewport(),&leave);
+        };
+        const QStringList titles={"潮汐来信","蓝色公路","玻璃渡船","夜深之后","微光","灯塔以北","第一次靠岸","晴空"};
+        SpotifyPage first,second,records;
+        first.total=second.total=56;
+        first.nextOffset=50;
+        for (int i=0;i<56;++i) {
+            const auto key=QString::number(i+1).rightJustified(22,'0');
+            SpotifyItem item{titles.at((i/4+2*i)%8),i%4==0?"Echo Studio":"星图","岛屿以北","spotify:track:"+key,cover,148000+2100*i};
+            item.albumUri="spotify:album:"+key;
+            item.artists={{item.artist,artist}};
+            item.position=i;
+            if (i<8) records.items.append({item.title,item.artist,{},item.albumUri,cover});
+            if (i<50) first.items.append(item);
+            else second.items.append(item);
+        }
+        // A playlist may contain duplicate occurrences; keep the later position.
+        second.items[2]=first.items[0];
+        second.items[2].position=52;
+        browse("nav2");
+        deliver({{SpotifyItem{"沿海公路 · 夜航歌单","Astra Studio",{},"spotify:playlist:"+QString(22,'P'),cover}}});
+        browse("openResult");
+        auto *field=main->findChild<QLineEdit *>("playlistSearch");
+        auto *matches=main->findChild<QLabel *>("playlistMatches");
+        QVERIFY(field && matches && field->isVisible());
+        QVERIFY(!component("refreshList")->isEnabled());
+        deliver(first);
+        rows->setCurrentRow(19);
+        rows->scrollToItem(rows->currentItem(),QAbstractItemView::PositionAtCenter);
+        QCoreApplication::processEvents();
+        const auto before=rows->verticalScrollBar()->value();
+        QVERIFY(before>0);
+        QTest::keyClick(main.get(),Qt::Key_F,Qt::ControlModifier);
+        QVERIFY(field->hasFocus());
+        field->setText(QStringLiteral("ｅＣＨＯ  岛屿"));
+        QCOMPARE(rows->count(),13);
+        QVERIFY(!component("nextPage")->isVisible());
+        QTRY_VERIFY(component("playlistRetry")->isVisible());
+        QVERIFY(status->text().contains("Spotify"));
+        QCOMPARE(rows->count(),13);
+        browse("playlistRetry");
+        deliver(second);
+        QCOMPARE(rows->count(),14);
+        QVERIFY(matches->text().contains("14"));
+        QVERIFY(status->text().contains("56"));
+        QCOMPARE(rows->item(0)->text(),rows->item(13)->text());
+        field->setText("missing");
+        QCOMPARE(rows->count(),0);
+        QVERIFY(!component("showAlbum")->isVisible());
+        main->resize(390,570);
+        QCoreApplication::processEvents();
+        snapshot(*main,"28-playlist-empty");
+        field->setText("Echo");
+        QCOMPARE(rows->count(),14);
+        api->coverReady(cover,image);
+        QVERIFY(component("openResult")->geometry().right()<library->width());
+        QVERIFY(!component("showArtist")->geometry().intersects(component("showAlbum")->geometry()));
+        snapshot(*main,"29-playlist-narrow");
+        main->resize(1150,754);
+        QCoreApplication::processEvents();
+        field->setText("echo 岛屿");
+        api->coverReady(cover,image);
+        field->setFocus();
+        QTest::keyClick(field,Qt::Key_Return);
+        QVERIFY(rows->hasFocus());
+        rows->setCurrentRow(13);
+        rows->scrollToBottom();
+        const auto filtered=rows->verticalScrollBar()->value();
+        snapshot(*main,"30-playlist-filter");
+        browse("showAlbum");
+        QVERIFY(!field->isVisible());
+        deliver({first.items.mid(0,7),-1,7});
+        auto *save=main->findChild<QPushButton *>("saveCollection");
+        QVERIFY(save && save->isVisible() && !save->isEnabled());
+        const auto uri=first.items[0].albumUri;
+        api->albumStatesFailed({uri},QStringLiteral("请重新连接"));
+        QVERIFY(save->isEnabled() && save->text().contains("重试"));
+        browse("saveCollection");
+        api->albumStatesReady({{uri,false}});
+        QVERIFY(!save->isChecked());
+        // Failure keeps the old state. No acknowledgement is synthesized by the client.
+        click("saveCollection");
+        QVERIFY(!save->isChecked() && save->isEnabled());
+        browse("saveCollection");
+        QVERIFY(!save->isEnabled());
+        api->albumStatesReady({{uri,false}});
+        api->albumSaveFinished(uri,true,{});
+        QVERIFY(save->isEnabled() && save->isChecked());
+        if (auto *toast=component("timingNotice")) toast->hide();
+        snapshot(*main,"31-album-saved");
+        main->resize(390,570);
+        QCoreApplication::processEvents();
+        QVERIFY(save->isVisible() && save->width()==38);
+        QVERIFY(!save->geometry().intersects(component("playCollection")->geometry()));
+        snapshot(*main,"32-album-saved-narrow");
+        main->resize(1150,754);
+        QCoreApplication::processEvents();
+        QTest::keyClick(main.get(),Qt::Key_Left,Qt::AltModifier);
+        QCOMPARE(library->page(),Library::Page::Playlist);
+        QCOMPARE(field->text(),QString("echo 岛屿"));
+        QCOMPARE(rows->currentRow(),13);
+        QCOMPARE(rows->verticalScrollBar()->value(),filtered);
+        bool offered=false;
+        QTimer::singleShot(60,this,[&]{
+            auto *menu=qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            if (!menu) return;
+            const auto close=qScopeGuard([menu]{menu->close();});
+            auto *action=menu->findChild<QAction *>("menuSaveAlbum");
+            offered=action && action->isEnabled() && action->text().contains("移除");
+        });
+        rows->customContextMenuRequested(rows->visualItemRect(rows->currentItem()).center());
+        QVERIFY(offered);
+        QTest::keyClick(main.get(),Qt::Key_Escape);
+        QVERIFY(field->text().isEmpty());
+        QCOMPARE(rows->currentRow(),19);
+        QCOMPARE(rows->verticalScrollBar()->value(),before);
+        click("nextPage");
+        QCOMPARE(rows->count(),6);
+        field->setText("Echo");
+        QCOMPARE(rows->count(),14);
+        field->clear();
+        QCOMPARE(rows->count(),6);
+        // An explicit refresh invalidates the cached pages. Closing a running
+        // filter must also suppress late arrivals for that scan.
+        browse("refreshList");
+        deliver(second);
+        {
+            const QSignalBlocker block(api);
+            field->setText("echo");
+            processFor(310);
+            field->clear();
+        }
+        deliver(first);
+        QCOMPARE(rows->count(),6);
+        QCOMPARE(rows->item(0)->text().section('\n',0,0),second.items.at(0).title);
+        browse("savedAlbums");
+        records.total=8;
+        deliver(records);
+        auto *selected=main->findChild<QPushButton *>("saveAlbum");
+        QVERIFY(selected && selected->isChecked() && selected->isVisible());
+        rows->setCurrentRow(2);
+        bool used=false;
+        QTimer::singleShot(75,this,[&]{
+            auto *menu=qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            if (!menu) return;
+            const auto close=qScopeGuard([menu]{menu->close();});
+            auto *action=menu->findChild<QAction *>("menuSaveAlbum");
+            QVERIFY(action && action->isEnabled() && action->text().contains("移除"));
+            menu->setActiveAction(action);
+            snapshot(*menu,"33-album-menu");
+            QTest::keyClick(menu,Qt::Key_Return);
+            used=true;
+        });
+        {
+            const QSignalBlocker block(api);
+            rows->customContextMenuRequested(rows->visualItemRect(rows->currentItem()).center());
+        }
+        QVERIFY(used && !selected->isEnabled());
+        api->albumSaveFinished(records.items[2].uri,false,{});
+        QCOMPARE(rows->count(),7);
+        QCOMPARE(rows->currentRow(),2);
+        QVERIFY(rows->item(2)->text().contains(records.items[3].title));
+        browse("openResult");
+        deliver({first.items.mid(0,6),-1,6});
+        QVERIFY(save->isChecked());
+        browse("saveCollection");
+        api->albumSaveFinished(records.items[3].uri,false,{});
+        click("back");
+        QCOMPARE(rows->count(),6);
+        QCOMPARE(rows->currentRow(),2);
+        QVERIFY(rows->item(2)->text().contains(records.items[4].title));
+        browse("refreshList");
+        deliver({records.items,50,51});
+        browse("nextPage");
+        deliver({{records.items.last()},-1,51});
+        browse("openResult");
+        deliver({first.items.mid(0,2),-1,2});
+        browse("saveCollection");
+        api->albumSaveFinished(records.items.last().uri,false,{});
+        browse("back");
+        deliver({records.items.mid(0,7),-1,50});
+        QVERIFY(!component("previousPage")->isVisible());
+        QCOMPARE(rows->count(),7);
+        api->connectionChanged(false);
+        QVERIFY(!selected->isVisible() && !field->isVisible());
         QVERIFY(!api->connected() && !main->transport().connection().isEnabled());
     }
     void followAndSidebar()

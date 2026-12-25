@@ -421,11 +421,15 @@ void Window::setupShortcuts()
     command(QKeySequence("Alt+Left"),[this]{navigateBack();});
     command(QKeySequence("Ctrl+3"),[this]{showHome();});
     command(QKeySequence("Ctrl+T"),[this]{translate->click();});
-    command(QKeySequence("Ctrl+F"),[this]{if (view==View::Home) focusSearch();else showFind();});
+    command(QKeySequence("Ctrl+F"),[this]{
+        if (view!=View::Home) showFind();
+        else if (!library->focusPlaylistSearch()) focusSearch();
+    });
     command(QKeySequence("Ctrl+L"),[this]{searchLyrics();});
     command(QKeySequence("Ctrl+Shift+S"),[this]{showShare();});
     command(QKeySequence(Qt::Key_F11),[this]{enterFullscreen();});
     command(QKeySequence(Qt::Key_Escape),[this]{
+        if (view==View::Home && library->clearPlaylistSearch()) return;
         if (isFullScreen()) enterFullscreen();
         else if (canvas->browsing()) canvas->returnToSong();
         else navigateBack();

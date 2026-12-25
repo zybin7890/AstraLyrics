@@ -13,6 +13,8 @@ QString artistAlbumsPath(const QString &uri,SpotifyReleases group,int offset);
 SpotifyItem artistProfile(const QJsonObject &item);
 QString spotifyLink(const QString &uri);
 QString enqueuePath(const QString &uri);
+QString albumLibraryPath(const QStringList &uris,bool check);
+QHash<QString,bool> albumStates(const QStringList &uris,const QJsonObject &response);
 QJsonObject playbackBody(const QString &uri,int position=-1);
 QList<SpotifyDevice> devices(const QJsonObject &response);
 MediaTrack playback(const QJsonObject &response);

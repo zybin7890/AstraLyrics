@@ -24,7 +24,14 @@ Soloist 是活动设备时，播放、跳转、音量、随机、循环和队列
 
 - 在“搜索”中选择“Spotify 艺人”，输入名字并按回车。双击艺人或选中后按回车，按专辑、单曲和 EP、合辑或参与作品筛选[唱片](https://developer.spotify.com/personal/documentation/web-api/reference/get-an-artists-albums)。方向键在封面之间移动，Alt+← 回到原来的筛选和页码。
 - 也可以点击歌曲下方的艺人名。多位艺人合作时，先选一位。播放栏只有艺人名时会转到艺人搜索，避免把同名艺人混在一起。右键菜单可以在 Spotify 中打开相应页面。
-- 从音乐库或主菜单打开“收藏的专辑”。这里只读取[已收藏的专辑](https://developer.spotify.com/personal/documentation/web-api/reference/get-users-saved-albums)，与已点赞歌曲共用 `user-library-read` 权限。按 F5 刷新列表。
+- 在艺人页或专辑搜索结果中选中封面，点“收藏专辑”。也可以打开专辑详情，或右键点击一首歌，直接收藏它所属的专辑。点“已收藏”即可移除。窄窗口中，加号表示收藏，对勾表示已收藏。只有 Spotify 确认成功后才会更新状态。
+- 从音乐库或主菜单打开“收藏的专辑”，按 F5 刷新。[查看已收藏的专辑](https://developer.spotify.com/personal/documentation/web-api/reference/get-users-saved-albums)、[查询状态](https://developer.spotify.com/personal/documentation/web-api/reference/check-library-contains)、[添加](https://developer.spotify.com/personal/documentation/web-api/reference/save-library-items)和[移除](https://developer.spotify.com/personal/documentation/web-api/reference/remove-library-items)与歌曲点赞共用已有的 `user-library-read` 和 `user-library-modify` 权限。
+
+## 在歌单内搜索
+
+打开歌单，按 Ctrl+F，输入曲名、艺人或专辑。可以用空格组合多个关键词。按回车将焦点移到结果列表，按方向键选择曲目。双击或按回车播放，按 Esc 清除筛选并回到原位置。打开专辑或艺人后，按 Alt+← 可以回到刚才的检索结果。
+
+检索词只在本机匹配。应用先显示已加载的结果，再按页读取 Spotify 允许访问的[歌单内容](https://developer.spotify.com/personal/documentation/web-api/reference/get-playlists-items)。读取中断时会保留现有结果，点“重试”可以继续。清除筛选会停止后续读取。若歌单有更新，可按 F5 重新读取。
 
 ## 搜索专辑和安排播放
 
@@ -54,7 +61,7 @@ Soloist 是活动设备时，播放、跳转、音量、随机、循环和队列
 | Ctrl+K | 搜索 Spotify |
 | Ctrl+1 / Ctrl+2 | 整页歌词 / 沉浸歌词 |
 | Ctrl+3 / Ctrl+4 | 主页 / 当前播放与歌词侧栏 |
-| Ctrl+L / Ctrl+F | 搜索歌词来源 / 在当前歌词中查找 |
+| Ctrl+L / Ctrl+F | 搜索歌词来源 / 在当前歌单或歌词中查找 |
 | Ctrl+O / Ctrl+Shift+O | 为当前曲目导入歌词 / 单独预览文件 |
 | Ctrl+E / Ctrl+S / Ctrl+Shift+S | 编辑 / 导出 / 分享歌词 |
 | Ctrl+T | 切换翻译 |
