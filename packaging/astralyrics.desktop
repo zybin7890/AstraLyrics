@@ -1,0 +1,27 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Astra Lyrics
+GenericName=Synced lyrics and Spotify controller
+GenericName[zh_CN]=同步歌词与 Spotify 控制
+Comment=Follow playback, read and edit synced lyrics
+Comment[zh_CN]=跟随播放，查看和编辑逐行、逐字歌词
+Exec=astralyrics %f
+TryExec=astralyrics
+Icon=astralyrics
+Terminal=false
+Categories=AudioVideo;Audio;Music;Player;
+Keywords=Lyrics;Spotify;LRC;MPRIS;
+Keywords[zh_CN]=歌词;播放器;Spotify;LRC;
+StartupWMClass=AstraLyrics
+Actions=Demo;Follow;
+
+[Desktop Action Demo]
+Name=Open the silent demo
+Name[zh_CN]=打开静音示例
+Exec=astralyrics --demo
+
+[Desktop Action Follow]
+Name=Follow the current track
+Name[zh_CN]=跟随当前播放
+Exec=astralyrics --follow

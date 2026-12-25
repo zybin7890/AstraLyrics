@@ -1,0 +1,485 @@
+#include "spotifyclient.h"
+#include "spotifycache.h"
+#include <QSet>
+#include "spotifydata.h"
+#include "tokenstore.h"
+#include <QApplication>
+#include <QDateTime>
+#include <QDesktopServices>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QElapsedTimer>
+#include <QFormLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPointer>
+#include <QPushButton>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QRandomGenerator>
+#include <QRegularExpression>
+#include <QSettings>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QTimer>
+#include <QUrlQuery>
+#include <QVBoxLayout>
+#include <functional>
+#include <algorithm>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <dwmapi.h>
+#endif
+
+using namespace spotify_data;
+namespace {
+constexpr auto service="https://api.spotify.com/v1";
+constexpr auto callback="http://127.0.0.1:43821/callback";
+using Result=std::function<void(const QJsonObject&)>;
+QByteArray randomUrlToken() {
+    quint32 data[12];
+    QRandomGenerator::system()->fillRange(data);
+    return QByteArray(reinterpret_cast<const char*>(data),sizeof(data)).toBase64(
+        QByteArray::Base64UrlEncoding|QByteArray::OmitTrailingEquals);
+}
+QNetworkRequest request(const QUrl &url) {
+    QNetworkRequest r(url);
+    r.setTransferTimeout(12000);
+    r.setRawHeader("User-Agent","AstraLyrics/1.0");
+    r.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
+    r.setAttribute(QNetworkRequest::CookieLoadControlAttribute,QNetworkRequest::Manual);
+    r.setAttribute(QNetworkRequest::CookieSaveControlAttribute,QNetworkRequest::Manual);
+    return r;
+}
+QString page(int offset) { return "?limit=50&offset="+QString::number(qMax(0,offset)); }
+}
+
+struct SpotifyClient::Impl {
+    SpotifyClient &q;
+    QNetworkAccessManager net;
+    SpotifyCache cache;
+    QElapsedTimer homeFetched;
+    bool homeRequested=false, localHomeRead=false;
+    unsigned homeSerial=0;
+    QTcpServer listener;
+    QTimer loginTimeout, expiry, poll, pollSoon, volumeDelay;
+    QByteArray state, verifier, token, refresh;
+    QString clientId, proposed, redirect, cover;
+    QString lastProblem;
+    int generation=0, listGeneration=0, volume=0, authGeneration=0;
+    bool active=false, busy=false, exchanging=false, restored=false;
+    qint64 limitedUntil=0;
+    MediaTrack track;
+    QElapsedTimer sampled;
+    QPointer<QDialog> dialog;
+    QPointer<QLabel> hint;
+    QPointer<QPushButton> login,logout;
+    QPointer<QLineEdit> idField;
+
+    explicit Impl(SpotifyClient &owner):q(owner) {
+        QObject::connect(&cache,&SpotifyCache::ready,&q,[this](const QString &url,const QImage &art){
+            if (active && cover==url && track.cover.cacheKey()!=art.cacheKey()) {
+                track.cover=art;
+                MediaTrack now=track;
+                if (now.playing && sampled.isValid()) {
+                    now.position+=sampled.elapsed();
+                    if (now.duration>0) now.position=std::min(now.position,now.duration);
+                }
+                emit q.updated(now);
+            }
+            emit q.coverReady(url,art);
+        });
+        loginTimeout.setSingleShot(true);
+        expiry.setSingleShot(true);
+        poll.setInterval(2900);
+        pollSoon.setSingleShot(true);
+        volumeDelay.setSingleShot(true);
+        QObject::connect(&listener,&QTcpServer::newConnection,&q,[this] { accept(); });
+        QObject::connect(&loginTimeout,&QTimer::timeout,&q,[this]{
+            cancelLogin();
+            inform("Spotify 授权已超时，请重新连接。");
+        });
+        QObject::connect(&expiry,&QTimer::timeout,&q,[this]{renew();});
+        QObject::connect(&poll,&QTimer::timeout,&q,[this]{update();});
+        QObject::connect(&pollSoon,&QTimer::timeout,&q,[this]{update();});
+        QObject::connect(&volumeDelay,&QTimer::timeout,&q,[this]{
+            control("PUT","/me/player/volume?volume_percent="+QString::number(volume));
+        });
+    }
+    bool linked() const {return !token.isEmpty();}
+    void restore() {
+        if (restored) return;
+        restored=true;
+        QSettings s;
+        clientId=s.value("Spotify/client").toString();
+        if (!clientId.isEmpty() && s.value("Spotify/remembered",false).toBool()) {
+            refresh=tokenstore::read();
+            if (!refresh.isEmpty()) renew();
+        }
+    }
+    void refreshUi() {
+        if (!dialog) return;
+        const bool waiting = listener.isListening() || exchanging;
+        idField->setEnabled(!waiting && !linked());
+        logout->setVisible(linked() || !refresh.isEmpty());
+        login->setEnabled(!waiting && !linked());
+        login->setText(waiting ? "等待授权…" : linked() ? "已连接" : "在浏览器中连接");
+        if (hint && !waiting) hint->setText(linked() ? "已连接 Spotify，可读取歌单和播放设备。" :
+            "本机 Spotify 可直接同步。连接 Web API 后，还能搜索曲库和控制其他设备。");
+    }
+    void inform(const QString &error) {
+        if (hint) hint->setText(error);
+        if (error!=lastProblem) emit q.errorOccurred(error);
+        lastProblem=error;
+    }
+    void cancelLogin() {
+        listener.close();loginTimeout.stop();
+        state.clear();verifier.clear();proposed.clear();
+        refreshUi();
+    }
+    void disconnect() {
+        ++generation; ++authGeneration;
+        busy=false; exchanging=false;
+        cancelLogin();
+        token.clear();refresh.clear();
+        expiry.stop();poll.stop();pollSoon.stop();volumeDelay.stop();
+        track={};cover.clear();limitedUntil=0;
+        ++homeSerial;
+        cache.clear();
+        homeFetched.invalidate();
+        localHomeRead=false;
+        emit q.recentReady({});
+        emit q.playlistsReady({});
+        QSettings().remove("Spotify/remembered");
+        const bool erased=tokenstore::save({});
+        emit q.connectionChanged(false);
+        emit q.updated(track);
+        refreshUi();
+        if (!erased) inform("已断开连接。请在系统凭据管理器中移除 AstraLyrics/Spotify。");
+    }
+    void startLogin(QString id) {
+        const QRegularExpression match("^[a-zA-Z0-9]{32}$");
+        if (!match.match(id).hasMatch()) {inform("请输入开发者面板中的 32 位 Client ID。");return;}
+        cancelLogin();
+        if (!listener.listen(QHostAddress::LocalHost,43821) && !listener.listen(QHostAddress::LocalHost,0)) {
+            inform("无法启动本机授权回调，请稍后重试。"); return;
+        }
+        redirect=QStringLiteral("http://127.0.0.1:%1/callback").arg(listener.serverPort());
+        state=randomUrlToken();verifier=randomUrlToken();proposed=id;
+        const QByteArray params=form({{"response_type","code"},{"client_id",id},{"redirect_uri",redirect},
+            {"code_challenge_method","S256"},{"code_challenge",QString::fromLatin1(challenge(verifier))},
+            {"state",QString::fromLatin1(state)},
+            {"scope","user-read-playback-state user-modify-playback-state user-read-recently-played playlist-read-private playlist-read-collaborative user-library-read user-library-modify"}});
+        loginTimeout.start(180000);
+        refreshUi();
+        if (hint) hint->setText("请在浏览器中完成 Spotify 授权。");
+        if (!QDesktopServices::openUrl(QUrl::fromEncoded("https://accounts.spotify.com/authorize?"+params))) {
+            cancelLogin(); inform("无法打开系统浏览器。");
+        }
+    }
+    void accept() {
+        while (listener.hasPendingConnections()) {
+            auto *socket=listener.nextPendingConnection();
+            QTimer::singleShot(6000,socket,[socket]{socket->deleteLater();});
+            socket->setReadBufferSize(16384);
+            const auto handle=[this,socket] {
+                if (!socket->canReadLine()) return;
+                const auto parts=socket->readLine(16384).trimmed().split(' ');
+                const QUrl target=QUrl::fromEncoded(parts.value(1),QUrl::StrictMode);
+                QUrlQuery args(target);
+                const auto code=args.queryItemValue("code",QUrl::FullyDecoded);
+                const bool ok=listener.isListening() && parts.value(0)=="GET" && target.isValid() && target.isRelative()
+                     && target.host().isEmpty() && target.path()=="/callback" && !state.isEmpty()
+                     && args.queryItemValue("state").toLatin1()==state;
+                const QByteArray msg=ok && !code.isEmpty() ?
+                    "Spotify authorization received. You can return to Astra Lyrics." : "No connection was made.";
+                socket->write(QByteArray("HTTP/1.1 ")+(ok?"200 OK":"400 Bad Request")+
+                    "\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: "+
+                    QByteArray::number(msg.size())+"\r\n\r\n"+msg);
+                socket->disconnectFromHost();
+                if (!ok) return;
+                const auto nextId=proposed;
+                const auto proof=verifier;
+                cancelLogin();
+                if (code.isEmpty()) {inform("未获得授权。"); return;}
+                exchange(form({{"grant_type","authorization_code"},{"client_id",nextId},{"code",code},
+                               {"redirect_uri",redirect},{"code_verifier",QString::fromLatin1(proof)}}),nextId,true);
+            };
+            QObject::connect(socket,&QTcpSocket::readyRead,socket,handle);
+            if (socket->bytesAvailable()) handle();
+        }
+    }
+    void renew() {
+        if (refresh.isEmpty() || exchanging) return;
+        exchange(form({{"grant_type","refresh_token"},{"client_id",clientId},
+                       {"refresh_token",QString::fromLatin1(refresh)}}),clientId,false);
+    }
+    void exchange(const QByteArray &body, const QString &id,bool first) {
+        exchanging=true;
+        const int serial=++authGeneration;
+        refreshUi();
+        auto r=request(QUrl("https://accounts.spotify.com/api/token"));
+        r.setHeader(QNetworkRequest::ContentTypeHeader,"application/x-www-form-urlencoded");
+        auto *reply=net.post(r,body);
+        QObject::connect(reply,&QNetworkReply::finished,&q,[this,reply,serial,id,first]{
+            reply->deleteLater();
+            if (serial!=authGeneration) return;
+            exchanging=false;
+            const auto json=QJsonDocument::fromJson(reply->readAll()).object();
+            auto access=json.value("access_token").toString().toLatin1();
+            const int status=reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            if (reply->error()!=QNetworkReply::NoError || status!=200 || access.isEmpty()) {
+                if (!first && json.value("error").toString()=="invalid_grant") disconnect();
+                else if (!first) expiry.start(60000);
+                refreshUi();
+                inform(first ? "连接未完成。请核对 Client ID 和回调地址。" : "Spotify 授权未更新，请检查网络或重新连接。");
+                return;
+            }
+            const bool was=linked();
+            clientId=id;
+            token=access;
+            auto newRefresh=json.value("refresh_token").toString().toLatin1();
+            if (first || !newRefresh.isEmpty()) refresh=newRefresh;
+            const bool persistent=!refresh.isEmpty() && tokenstore::save(refresh);
+            QSettings s;
+            s.setValue("Spotify/client",id);
+            s.setValue("Spotify/remembered",persistent);
+            expiry.start(qBound(15,json.value("expires_in").toInt(3600)-75,86400)*1000);
+            lastProblem.clear();
+            refreshUi();
+            if (!persistent && hint) hint->setText("已连接，本次会话有效。系统密钥库不可用。");
+            if (!was) emit q.connectionChanged(true);
+            if (!was && homeRequested) home(false);
+            if (active) {poll.start();update();}
+        });
+    }
+    void api(QByteArray verb,QString path,QByteArray body,Result done,bool quiet=false,bool retried=false) {
+        if (!linked()) { if (!quiet) inform("请先连接 Spotify Web API。"); return; }
+        if (QDateTime::currentMSecsSinceEpoch()<limitedUntil) {
+            if (!quiet) inform("Spotify 请求频繁，请稍后重试。");
+            return;
+        }
+        const int serial=generation;
+        auto r=request(QUrl::fromEncoded(QByteArray(service)+path.toUtf8()));
+        r.setRawHeader("Authorization","Bearer "+token);
+        if (!body.isEmpty()) r.setHeader(QNetworkRequest::ContentTypeHeader,"application/json");
+        auto *reply=verb=="GET" ? net.get(r) : net.sendCustomRequest(r,verb,body);
+        QObject::connect(reply,&QNetworkReply::finished,&q,[=,this]{
+            reply->deleteLater();
+            if (serial!=generation) return;
+            if (quiet) busy=false;
+            const int status=reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            if (status==401 && !retried && !refresh.isEmpty()) {
+                renew();
+                if (!quiet) inform("Spotify 正在更新授权，稍后可重试。");
+                return;
+            }
+            if (status==429) limitedUntil=QDateTime::currentMSecsSinceEpoch()+qBound(2,reply->rawHeader("Retry-After").toInt(),3600)*1000;
+            if (reply->error()!=QNetworkReply::NoError || status<200 || status>=300) {
+                if (quiet && track.available) { track={}; cover.clear(); emit q.updated(track); }
+                if (!quiet) {
+                    if (status==403) inform("当前 Spotify 账户、授权或设备不支持此操作。");
+                    else if (status==404) inform("Spotify 未找到活动设备或目标曲目。");
+                    else if (status==429) inform("Spotify 请求频繁，请稍后重试。");
+                    else inform(QStringLiteral("Spotify 请求失败（%1）").arg(status ? QString::number(status):QStringLiteral("网络错误")));
+                }
+                return;
+            }
+            lastProblem.clear();
+            if (done) {
+                const auto doc=QJsonDocument::fromJson(reply->readAll());
+                done(doc.isArray()?QJsonObject{{"items",doc.array()}}:doc.object());
+            }
+        });
+    }
+
+    void home(bool refreshNow) {
+        using Shelf=SpotifyCache::Shelf;
+        homeRequested=true;
+        if (!localHomeRead && QSettings().value("Spotify/remembered",false).toBool()) {
+            localHomeRead=true;
+            const auto recent=SpotifyCache::read(Shelf::Recent);
+            const auto playlists=SpotifyCache::read(Shelf::Playlists);
+            if (!recent.isEmpty()) emit q.recentReady(recent);
+            if (!playlists.isEmpty()) emit q.playlistsReady(playlists);
+        }
+        if (!linked() || (!refreshNow && homeFetched.isValid() && homeFetched.elapsed()<45000)) return;
+        const auto serial=++homeSerial;
+        homeFetched.start();
+        auto get=[this,serial](Shelf key,const QString &path){
+            api("GET",path,{},[this,key,serial](const QJsonObject &o){
+                if (serial!=homeSerial || !o.value("items").isArray()) return;
+                QList<SpotifyItem> distinct;
+                QSet<QString> seen;
+                const auto all=catalog(o);
+                for (const auto &item:all) {
+                    if (seen.contains(item.uri)) continue;
+                    seen.insert(item.uri);
+                    distinct.append(item);
+                    if (distinct.size()==20) break;
+                }
+                if (QSettings().value("Spotify/remembered",false).toBool()) SpotifyCache::write(key,distinct);
+                if (key==Shelf::Recent) emit q.recentReady(distinct);
+                else emit q.playlistsReady(distinct);
+            });
+        };
+        get(Shelf::Recent,"/me/player/recently-played?limit=30");
+        get(Shelf::Playlists,"/me/playlists?limit=20");
+    }
+    void list(const QString &path) {
+        const int serial=++listGeneration;
+        api("GET",path,{},[this,serial](const auto &o) {
+            if (serial==listGeneration) emit q.itemsReady(catalog(o));
+        });
+    }
+    void update() {
+        if (!active || !linked() || busy || QDateTime::currentMSecsSinceEpoch()<limitedUntil) return;
+        busy=true;
+        api("GET","/me/player",{},[this](const QJsonObject &o) {
+            if (!active) return;
+            MediaTrack latest=playback(o);
+            const QString image=coverUrl(o.value("item").toObject());
+            if (cover==image) latest.cover=track.cover;
+            const bool newArt=cover!=image;
+            cover=image;
+            track=latest;
+            sampled.start();
+            emit q.updated(track);
+            if (!track.available) return;
+            emit q.playbackOptions(o.value("device").toObject().value("volume_percent").toInt(-1),
+                                   o.value("shuffle_state").toBool(),o.value("repeat_state").toString("off"));
+            if (newArt && !image.isEmpty()) cache.request(image,768);
+        },true);
+    }
+    void control(QByteArray verb,const QString &url,const QJsonObject &body={}) {
+        api(verb,url,body.isEmpty() ? QByteArray() : QJsonDocument(body).toJson(QJsonDocument::Compact),
+            [this](const auto &){pollSoon.start(260);});
+    }
+    void show(QWidget *parent) {
+        if (dialog) { dialog->raise();dialog->activateWindow();return; }
+        restore();
+        QDialog panel(parent);
+        dialog=&panel;
+        panel.setWindowTitle("Spotify 连接");
+        panel.setMinimumWidth(476);
+        panel.setStyleSheet(
+            "QDialog { background:#17191c; color:#fbfbfc; }"
+            "QLabel { background:transparent; color:#c9cdd1;font-size:14px; }"
+            "QLabel#title {font-size:23px;color:#fafafa;font-weight:700;}"
+            "QLabel#caption {font-weight:600;color:#ededee;}"
+            "QLineEdit { background:#24262b;border:1px solid #41454b;color:white;border-radius:9px;padding:9px 12px;selection-background-color:#227a4a; }"
+            "QLineEdit:focus { border:1px solid #54df8a; }"
+            "QPushButton {background:#303338;color:#f9f9f9;border-radius:18px;min-height:36px;padding:0 16px;font-size:13px;font-weight:600;}"
+            "QPushButton:hover {background:#42454a;} QPushButton:pressed {background:#25282c;}"
+            "QPushButton#login {background:#39df78; color:#071c0e;} QPushButton#login:hover {background:#58f394;}"
+            "QPushButton:disabled,QPushButton#login:disabled {background:#34363a;color:#aaacb2;}"
+            "QPushButton:focus {border:1px solid white;}");
+        auto *box=new QVBoxLayout(&panel);
+        box->setContentsMargins(26,23,26,22);box->setSpacing(12);
+        auto *title=new QLabel("连接 Spotify");
+        title->setObjectName("title");box->addWidget(title);
+        hint=new QLabel;hint->setWordWrap(true);hint->setMinimumHeight(45);box->addWidget(hint);
+        auto *idLabel=new QLabel("Client ID");idLabel->setObjectName("caption");box->addWidget(idLabel);
+        idField=new QLineEdit(clientId);
+        idField->setPlaceholderText("Spotify 开发者面板中的应用 ID");
+        idField->setMaxLength(32);
+        idField->setClearButtonEnabled(true);
+        idLabel->setBuddy(idField);
+        box->addWidget(idField);
+        auto *details=new QLabel("在你的 Spotify 应用中登记以下回调地址。");
+        details->setWordWrap(true);box->addWidget(details);
+        auto *uri=new QLineEdit(callback);
+        uri->setReadOnly(true);uri->setAccessibleName("回调地址");box->addWidget(uri);
+        auto *explain=new QLabel("通过浏览器授权，可读取歌单、最近播放和设备，控制播放及管理已点赞歌曲。断开后移除本地缓存。");
+        explain->setWordWrap(true);box->addWidget(explain);
+        auto *setup=new QPushButton("开发者面板");
+        auto *actions=new QHBoxLayout;actions->setSpacing(8);
+        actions->addWidget(setup);actions->addStretch();
+        logout=new QPushButton("断开");login=new QPushButton("连接");
+        login->setObjectName("login");login->setDefault(true);
+        auto *finish=new QPushButton("完成");
+        actions->addWidget(logout);actions->addWidget(login);actions->addWidget(finish);
+        box->addSpacing(7);box->addLayout(actions);
+        QObject::connect(setup,&QPushButton::clicked,&panel,[]{
+            QDesktopServices::openUrl(QUrl("https://developer.spotify.com/dashboard"));
+        });
+        QObject::connect(finish,&QPushButton::clicked,&panel,&QDialog::accept);
+        QObject::connect(logout,&QPushButton::clicked,&panel,[this]{disconnect();});
+        QObject::connect(login,&QPushButton::clicked,&panel,[this]{startLogin(idField->text().trimmed());});
+        refreshUi();
+#ifdef Q_OS_WIN
+        auto hwnd=reinterpret_cast<HWND>(panel.winId());
+        int dark=1,round=2;
+        DwmSetWindowAttribute(hwnd,20,&dark,sizeof(dark));
+        DwmSetWindowAttribute(hwnd,33,&round,sizeof(round));
+#endif
+        panel.exec();
+        if (listener.isListening()) cancelLogin();
+        dialog=nullptr;
+    }
+};
+
+SpotifyClient::SpotifyClient(QObject *p):QObject(p),d(std::make_unique<Impl>(*this)) {}
+SpotifyClient::~SpotifyClient()=default;
+bool SpotifyClient::connected() const {return d->linked();}
+void SpotifyClient::loadHome(bool refresh) { d->home(refresh); }
+void SpotifyClient::requestCover(const QString &url,int size) { d->cache.request(url,size); }
+void SpotifyClient::launchSpotify() {
+    if (!QDesktopServices::openUrl(QUrl("spotify:"))) emit errorOccurred("未找到 Spotify，请先启动客户端或选择已连接的设备。");
+}
+void SpotifyClient::checkSaved(const QString &uri) {
+    if (!validUri(uri,"track") || !connected()) return;
+    d->api("GET","/me/library/contains?uris="+encoded(uri),{},[this,uri](const QJsonObject &data){
+        const auto results=data.value("items").toArray();
+        if (results.size()==1 && results.first().isBool()) emit savedChanged(uri,results.first().toBool());
+    });
+}
+void SpotifyClient::saveTrack(const QString &uri,bool save) {
+    if (!validUri(uri,"track")) {emit errorOccurred("无效的歌曲地址");return;}
+    d->api(save?"PUT":"DELETE","/me/library?uris="+encoded(uri),{},[this,uri,save](const auto &){emit savedChanged(uri,save);});
+}
+void SpotifyClient::showSettings(QWidget *parent){d->show(parent);}
+void SpotifyClient::setEnabled(bool enabled){
+    d->active=enabled;
+    if (enabled) {
+        d->restore();
+        if (d->linked()) {d->poll.start();d->update();}
+    } else {
+        d->poll.stop();d->pollSoon.stop();d->track={};d->cover.clear();
+    }
+}
+void SpotifyClient::search(const QString &query){
+    if(query.trimmed().isEmpty()){emit itemsReady({});return;}
+    d->list("/search?type=track&limit=10&q="+encoded(query.trimmed().left(256)));
+}
+void SpotifyClient::likedTracks(int offset){d->list("/me/tracks"+page(offset));}
+void SpotifyClient::playlists(int offset){d->list("/me/playlists"+page(offset));}
+void SpotifyClient::playlistTracks(const QString &uri,int offset){
+    if(!validUri(uri,"playlist")){emit errorOccurred("无效的歌单地址");return;}
+    d->list("/playlists/"+uri.section(':',2)+"/items"+page(offset));
+}
+void SpotifyClient::play(const QString &uri){
+    if(validUri(uri,"track")) d->control("PUT","/me/player/play",{{"uris",QJsonArray{uri}}});
+    else if(validUri(uri,"playlist")) d->control("PUT","/me/player/play",{{"context_uri",uri}});
+    else emit errorOccurred("无效的 Spotify 地址");
+}
+void SpotifyClient::devices(){
+    d->api("GET","/me/player/devices",{},[this](const auto &o){emit devicesReady(spotify_data::devices(o));});
+}
+void SpotifyClient::transfer(const QString &id){
+    if(!id.isEmpty()) d->control("PUT","/me/player",{{"device_ids",QJsonArray{id}}});
+}
+void SpotifyClient::setVolume(int percent){
+    d->volume=std::clamp(percent,0,100);
+    d->volumeDelay.start(100);
+}
+void SpotifyClient::setShuffle(bool enable){d->control("PUT",QString("/me/player/shuffle?state=")+(enable?"true":"false"));}
+void SpotifyClient::setRepeat(const QString &mode){
+    if (mode=="off" || mode=="track" || mode=="context") d->control("PUT","/me/player/repeat?state="+mode);
+}
+void SpotifyClient::togglePlayback(){d->control("PUT",d->track.playing?"/me/player/pause":"/me/player/play");}
+void SpotifyClient::previous(){d->control("POST","/me/player/previous");}
+void SpotifyClient::next(){d->control("POST","/me/player/next");}
+void SpotifyClient::seek(qint64 ms){d->control("PUT","/me/player/seek?position_ms="+QString::number(qMax<qint64>(0,ms)));}
