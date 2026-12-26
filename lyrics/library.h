@@ -42,7 +42,7 @@ signals:
     void pinsChanged();
     void notice(const QString &message);
     void requestSettings();
-    void sampleRequested();
+    void sampleRequested(bool startClock);
     void floatingRequested(int mode);
     void pageChanged();
     void sidebarRequested();

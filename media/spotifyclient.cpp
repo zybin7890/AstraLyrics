@@ -5,6 +5,7 @@
 #include "spotifydata.h"
 #include "tokenstore.h"
 #include <QApplication>
+#include <QClipboard>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDialog>
@@ -21,6 +22,8 @@
 #include <QJsonArray>
 #include <QRandomGenerator>
 #include <QRegularExpression>
+#include <QScreen>
+#include <QScrollArea>
 #include <QSettings>
 #include <QTabWidget>
 #include <QTabBar>
@@ -79,7 +82,7 @@ struct SpotifyClient::Impl {
     MediaTrack track;
     QElapsedTimer sampled;
     QPointer<QDialog> dialog;
-    QPointer<QLabel> hint;
+    QPointer<QLabel> hint,idProblem;
     QPointer<QPushButton> login,logout;
     QPointer<QLineEdit> idField;
 
@@ -157,8 +160,8 @@ struct SpotifyClient::Impl {
         logout->setVisible(linked() || !refresh.isEmpty());
         login->setEnabled(!waiting && !linked());
         login->setText(waiting ? "等待授权…" : linked() ? "已连接" : "在浏览器中连接");
-        if (hint && !waiting) hint->setText(linked() ? "已连接 Spotify，可读取歌单和播放设备。" :
-            "本机 Spotify 可直接同步。连接 Web API 后，还能搜索曲库和控制其他设备。");
+        if (hint && !waiting) hint->setText(linked() ? "已连接 Spotify，可以读取歌单和播放设备。" :
+            "本机播放 Spotify 即可跟随歌词，无需在此授权。");
     }
     void inform(const QString &error) {
         if (hint) hint->setText(error);
@@ -193,7 +196,12 @@ struct SpotifyClient::Impl {
     }
     void startLogin(QString id) {
         const QRegularExpression match("^[a-zA-Z0-9]{32}$");
-        if (!match.match(id).hasMatch()) {inform("请输入开发者面板中的 32 位 Client ID。");return;}
+        if (!match.match(id).hasMatch()) {
+            idProblem->show();
+            idField->setFocus(Qt::OtherFocusReason);
+            idField->selectAll();
+            return;
+        }
         cancelLogin();
         if (!listener.listen(QHostAddress::LocalHost,43821) && !listener.listen(QHostAddress::LocalHost,0)) {
             inform("无法启动本机授权回调，请稍后重试。"); return;
@@ -422,69 +430,131 @@ struct SpotifyClient::Impl {
         QDialog panel(parent);
         dialog=&panel;
         panel.setWindowTitle("Spotify 连接");
-        panel.setMinimumWidth(552);
+        const auto room=panel.screen()->availableGeometry().size();
+        const int width=qBound(376,qMin(room.width()-20,parent ? parent->window()->width() : 552),552);
+        panel.setMinimumSize(qMin(390,width),300);
+        panel.resize(width,qBound(314,room.height()-54,490));
         panel.setStyleSheet(
             "QDialog { background:#17191c; color:#fbfbfc; }"
             "QLabel { background:transparent; color:#c9cdd1;font-size:14px; }"
             "QLabel#title {font-size:23px;color:#fafafa;font-weight:700;}"
             "QLabel#caption {font-weight:600;color:#ededee;}"
-            "QLineEdit { background:#24262b;border:1px solid #41454b;color:white;border-radius:9px;padding:9px 12px;selection-background-color:#227a4a; }"
+            "QLabel#spotifyStatus {background:#1c3028; color:#abedca; font-size:13px; border-radius:10px; padding:10px 12px;}"
+            "QLineEdit { background:#24262b;border:1px solid #41454b;color:white;border-radius:9px;padding:9px 12px;selection-background-color:#227a4a;selection-color:white; }"
             "QLineEdit:focus { border:1px solid #54df8a; }"
-            "QPushButton {background:#303338;color:#f9f9f9;border-radius:18px;min-height:36px;padding:0 16px;font-size:13px;font-weight:600;}"
+            "QPushButton {background:#303338;color:#f9f9f9;outline:0;border:1px solid transparent;border-radius:19px;min-height:36px;padding:0 11px;font-size:13px;font-weight:600;}"
             "QPushButton:hover {background:#42454a;} QPushButton:pressed {background:#25282c;}"
             "QPushButton#login {background:#39df78; color:#071c0e;} QPushButton#login:hover {background:#58f394;}"
             "QPushButton:disabled,QPushButton#login:disabled {background:#34363a;color:#aaacb2;}"
             "QPushButton:focus {border:1px solid white;}"
-            "QTabWidget::pane {background:transparent;border:none;}"
+            "QTabWidget::pane {background:transparent;border:none;padding:0;margin:0;}"
+            "QScrollArea {background:transparent;border:none;}"
             "QTabBar::tab {background:#292c31;color:#c3c8cc;border:1px solid transparent;border-radius:17px;"
             "min-width:120px;padding:8px 14px;margin-right:8px;font-size:14px;font-weight:600;}"
             "QTabBar::tab:hover {background:#383e43;}"
             "QTabBar::tab:selected {background:#234938;color:#95f8bc;border-color:#397455;}");
         auto *root=new QVBoxLayout(&panel);
-        root->setContentsMargins(24,21,24,21);
+        root->setContentsMargins(16,16,16,16);
         auto *tabs=new QTabWidget(&panel);
         tabs->setObjectName("spotifyPages");
         tabs->setDocumentMode(true);
         tabs->tabBar()->setDrawBase(false);
+        auto page=[tabs](QWidget *content,const QString &name) {
+            auto *scroll=new QScrollArea(tabs);
+            scroll->setWidgetResizable(true);
+            scroll->setFrameShape(QFrame::NoFrame);
+            scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+            scroll->setWidget(content);
+            scroll->viewport()->setAutoFillBackground(false);
+            content->setAutoFillBackground(false);
+            tabs->addTab(scroll,name);
+            return scroll;
+        };
         auto *account=new QWidget(tabs);
-        tabs->addTab(account,"Spotify 账户");
-        tabs->addTab(solo.settingsPage(tabs),"本机 Soloist");
+        auto *accountView=page(account,"Spotify 账户");
+        page(solo.settingsPage(tabs),"本机 Soloist");
         root->addWidget(tabs);
         auto *box=new QVBoxLayout(account);
-        box->setContentsMargins(1,16,1,1);box->setSpacing(12);
-        auto *title=new QLabel("连接 Spotify");
-        title->setObjectName("title");box->addWidget(title);
-        hint=new QLabel;hint->setWordWrap(true);hint->setMinimumHeight(45);box->addWidget(hint);
-        auto *idLabel=new QLabel("Client ID");idLabel->setObjectName("caption");box->addWidget(idLabel);
+        const bool shortScreen=room.height()<455;
+        box->setContentsMargins(3,shortScreen?8:15,6,1);box->setSpacing(shortScreen?6:12);
+        if (!shortScreen) {
+            auto *title=new QLabel("连接 Spotify");
+            title->setObjectName("title");box->addWidget(title);
+        }
+        hint=new QLabel;hint->setWordWrap(true);hint->setObjectName("spotifyStatus");box->addWidget(hint);
+        auto *instructions=new QHBoxLayout;
+        auto *details=new QLabel("1  在应用中登记回调地址");
+        details->setObjectName("caption");
+        instructions->addWidget(details);
+        instructions->addStretch();
+        auto *setup=new QPushButton("开发者面板");
+        setup->setObjectName("spotifyDashboard");
+        setup->setToolTip("在浏览器中打开 Spotify 开发者面板");
+        instructions->addWidget(setup);
+        box->addLayout(instructions);
+        auto *address=new QHBoxLayout;
+        auto *uri=new QLineEdit(callback);
+        uri->setObjectName("spotifyCallback");
+        uri->setReadOnly(true);
+        uri->setAccessibleName("回调地址");
+        uri->setToolTip(callback);
+        uri->setCursorPosition(0);
+        details->setBuddy(uri);
+        address->addWidget(uri,1);
+        auto *copy=new QPushButton("复制地址");
+        copy->setObjectName("spotifyCopy");
+        copy->setAccessibleName("复制回调地址");
+        address->addWidget(copy);
+        box->addLayout(address);
+        QObject::connect(copy,&QPushButton::clicked,&panel,[copy]{
+            QApplication::clipboard()->setText(callback);
+            copy->setText("复制成功");
+            QTimer::singleShot(1650,copy,[copy]{copy->setText("复制地址");});
+        });
+        auto *idLabel=new QLabel("2  填写同一应用的 Client ID");idLabel->setObjectName("caption");box->addWidget(idLabel);
         idField=new QLineEdit(clientId);
-        idField->setPlaceholderText("Spotify 开发者面板中的应用 ID");
+        idField->setObjectName("spotifyClientId");
+        idField->setPlaceholderText("32 位应用 ID，无需填写密钥");
         idField->setMaxLength(32);
         idField->setClearButtonEnabled(true);
         idLabel->setBuddy(idField);
         box->addWidget(idField);
-        auto *details=new QLabel("在你的 Spotify 应用中登记以下回调地址。");
-        details->setWordWrap(true);box->addWidget(details);
-        auto *uri=new QLineEdit(callback);
-        uri->setReadOnly(true);uri->setAccessibleName("回调地址");box->addWidget(uri);
-        auto *explain=new QLabel("通过浏览器授权，可读取歌单、最近播放和设备，控制播放及管理已点赞歌曲。断开后移除本地缓存。");
+        idProblem=new QLabel("请填写开发者面板中的 32 位 Client ID。");
+        idProblem->setObjectName("spotifyIdProblem");
+        idProblem->setStyleSheet("color:#ffb8a6;");
+        idProblem->setWordWrap(true);idProblem->hide();box->addWidget(idProblem);
+        QObject::connect(idField,&QLineEdit::textEdited,idProblem,&QLabel::hide);
+        auto *explain=new QLabel("授权后可搜索曲库，读取歌单、最近播放和设备，控制播放及管理收藏。断开连接后会清除本地缓存。");
         explain->setWordWrap(true);box->addWidget(explain);
-        auto *setup=new QPushButton("开发者面板");
-        auto *actions=new QHBoxLayout;actions->setSpacing(8);
-        actions->addWidget(setup);actions->addStretch();
+        auto *bar=new QWidget(&panel);
+        auto *actions=new QHBoxLayout(bar);actions->setContentsMargins(3,4,6,1);actions->setSpacing(8);
         logout=new QPushButton("断开");login=new QPushButton("连接");
-        login->setObjectName("login");login->setDefault(true);
         auto *finish=new QPushButton("完成");
-        actions->addWidget(logout);actions->addWidget(login);actions->addWidget(finish);
-        box->addStretch();box->addLayout(actions);
-        QObject::connect(tabs,&QTabWidget::currentChanged,&panel,[this](int page){login->setDefault(page==0);});
+        for (auto *button:{setup,copy,logout.data(),login.data(),finish}) {
+            button->setCursor(Qt::PointingHandCursor);
+            button->setAutoDefault(false);
+        }
+        login->setObjectName("login");login->setDefault(true);
+        actions->addWidget(logout);actions->addStretch();actions->addWidget(login);actions->addWidget(finish);
+        box->addStretch();root->addWidget(bar);
+        QObject::connect(tabs,&QTabWidget::currentChanged,&panel,[this,bar](int page){
+            bar->setVisible(page==0);
+            login->setDefault(page==0);
+            if (!page && idField->isEnabled()) idField->setFocus(Qt::OtherFocusReason);
+        });
         if (solo.enabled()) tabs->setCurrentIndex(1);
         QObject::connect(setup,&QPushButton::clicked,&panel,[]{
             QDesktopServices::openUrl(QUrl("https://developer.spotify.com/dashboard"));
         });
         QObject::connect(finish,&QPushButton::clicked,&panel,&QDialog::accept);
         QObject::connect(logout,&QPushButton::clicked,&panel,[this]{disconnect();});
-        QObject::connect(login,&QPushButton::clicked,&panel,[this]{startLogin(idField->text().trimmed());});
+        QObject::connect(login,&QPushButton::clicked,&panel,[this,accountView]{
+            startLogin(idField->text().trimmed());
+            if (idProblem && idProblem->isVisible())
+                QTimer::singleShot(0,accountView,[this,accountView]{accountView->ensureWidgetVisible(idProblem);});
+        });
         refreshUi();
+        if (tabs->currentIndex()==0 && idField->isEnabled()) idField->setFocus(Qt::OtherFocusReason);
 #ifdef Q_OS_WIN
         auto hwnd=reinterpret_cast<HWND>(panel.winId());
         int dark=1,round=2;

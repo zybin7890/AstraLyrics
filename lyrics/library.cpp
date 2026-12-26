@@ -248,14 +248,20 @@ protected:
     void paintEvent(QPaintEvent *event) override
     {
         QListWidget::paintEvent(event);
-        if (count() || prompt.isEmpty() || viewport()->height()<108) return;
+        if (count() || prompt.isEmpty() || viewport()->height()<20) return;
         QPainter p(viewport());
         p.setRenderHint(QPainter::Antialiasing);
         const auto c=viewport()->rect().center();
-        drawGlyph(p,icon,QRectF(c.x()-20,c.y()-40,40,40),white(.65));
-        p.setFont(textFont(14,QFont::Medium));
+        const bool compact=viewport()->height()<108;
+        p.setFont(textFont(compact ? 13 : 14,QFont::Medium));
         p.setPen(white(.73));
-        p.drawText(QRect(8,c.y()+13,viewport()->width()-16,42),Qt::AlignHCenter|Qt::TextWordWrap,prompt);
+        if (compact) {
+            const auto area=viewport()->rect().adjusted(4,0,-4,0);
+            p.drawText(area,Qt::AlignCenter|Qt::TextWordWrap,prompt);
+        } else {
+            drawGlyph(p,icon,QRectF(c.x()-20,c.y()-40,40,40),white(.65));
+            p.drawText(QRect(8,c.y()+13,viewport()->width()-16,42),Qt::AlignHCenter|Qt::TextWordWrap,prompt);
+        }
     }
 private:
     MusicRows *rows;
@@ -414,18 +420,19 @@ Library::Library(Playback &player,QSettings &settings,Style &s,QWidget *parent)
     cover = new QPushButton(welcome);
     cover->setObjectName("homeCover");
     cover->setCursor(Qt::PointingHandCursor);
+    cover->setFocusPolicy(Qt::ClickFocus);
     cover->setFlat(true);
     cover->setStyleSheet("QPushButton { border: none; background: transparent; padding: 0; }");
     activate = new QPushButton(welcome);
     activate->setObjectName("homeAction");
-    activate->setStyleSheet("QPushButton { color:#0d1e13; font-weight:700; background:#29df74; border:none; border-radius:21px; padding:0 17px; } QPushButton:hover { background:#45ed88; }");
+    activate->setStyleSheet("QPushButton { color:#0d1e13; font-weight:700; background:#29df74; outline:0; border:2px solid transparent; border-radius:21px; padding:0 14px; } QPushButton:hover { background:#45ed88; } QPushButton:focus { border-color:white; }");
     activate->setCursor(Qt::PointingHandCursor);
     account = new QPushButton(welcome);
     account->setObjectName("homeAccount");
     account->setCursor(Qt::PointingHandCursor);
     connect(cover,&QPushButton::clicked,activate,&QPushButton::click);
     connect(activate,&QPushButton::clicked,this,[this]{
-        if (play.mode()==Playback::Mode::Follow && !play.track().available) emit sampleRequested();
+        if (play.mode()==Playback::Mode::Follow && !play.track().available) emit sampleRequested(true);
         else emit showSong(false);
     });
     connect(account,&QPushButton::clicked,this,[this]{
@@ -464,7 +471,7 @@ Library::Library(Playback &player,QSettings &settings,Style &s,QWidget *parent)
     shortcut("homeOpen",QStringLiteral("导入歌词"),"folder-open","#128a6a",[this]{ emit importRequested(); });
     shortcut("homeSearch",QStringLiteral("歌词搜索"),"search","#7c4cbe",[this]{ go(Page::Search,{},true); });
     shortcut("homeApple",QStringLiteral("Apple Music 歌词"),"audio-lines","#d8395a",[this]{
-        if (play.mode()==Playback::Mode::Follow && !play.track().available) emit sampleRequested();
+        if (play.mode()==Playback::Mode::Follow && !play.track().available) emit sampleRequested(false);
         else emit showSong(true);
     });
     shortcut("homeDesktop",QStringLiteral("桌面歌词"),"monitor","#2677a4",[this]{ emit floatingRequested(0); });
@@ -582,6 +589,8 @@ Library::Library(Playback &player,QSettings &settings,Style &s,QWidget *parent)
     auto *bottom=resultActions=new QHBoxLayout;
     auto *connectAccount=new QPushButton(QStringLiteral("连接 Spotify"),browser);
     connectAccount->setObjectName("resultsAccount");
+    connectAccount->setCursor(Qt::PointingHandCursor);
+    connectAccount->setStyleSheet("QPushButton{border:2px solid transparent; outline:0; background:#47e28f; color:#10271c; border-radius:19px; min-height:34px; padding:0 16px; font-weight:600;} QPushButton:hover{background:#81f4b5;} QPushButton:focus{border-color:white;}");
     auto *import=new QPushButton(actionIcon("folder-open"),QStringLiteral("本地歌词"),browser);
     import->setObjectName("resultsImport");
     auto action=[this](const QString &id,const QString &icon,const QString &name){
@@ -837,7 +846,7 @@ void Library::adjustBrowser()
     list->icon=lyrics?"captions":active==Page::Search?"search":active==Page::Liked?"heart":active==Page::Queue?"list-ordered":"list-music";
     if (grid) list->icon=active==Page::Search && scope->currentIndex()==Artists?"mic":"disc-3";
     list->prompt=lyrics?QStringLiteral("输入歌名，选择要查找的来源"):
-                 !access?QStringLiteral("连接 Spotify 后查看你的音乐"):
+                 !access?QStringLiteral("连接 Spotify，查看你的音乐库"):
                  searching?QStringLiteral("正在加载…"):
                  active==Page::Queue?QStringLiteral("在歌曲菜单中选择“加入队列”"):
                  active==Page::SavedAlbums?QStringLiteral("在 Spotify 收藏的专辑会出现在这里"):
@@ -992,19 +1001,19 @@ void Library::refresh()
     const int hour=QTime::currentTime().hour();
     greeting->setText(hour<5 ? QStringLiteral("夜深了") : hour<11 ? QStringLiteral("早上好") :
                       hour<14 ? QStringLiteral("中午好") : hour<18 ? QStringLiteral("下午好") : QStringLiteral("晚上好"));
-    heroLabel->setToolTip(empty ? QStringLiteral("静音歌词示例") : play.sourceText());
+    heroLabel->setToolTip(empty ? QStringLiteral("逐字歌词 · 双语") : play.sourceText());
     heroTitle->setToolTip(empty ? QStringLiteral("潮汐来信") : play.title());
     heroArtist->setToolTip(empty ? QStringLiteral("Astra Studio") : play.artist());
-    activate->setText(empty ? QStringLiteral("预览歌词") : QStringLiteral("显示歌词"));
+    activate->setText(empty ? QStringLiteral("播放静音示例") : QStringLiteral("显示歌词"));
     account->setText(play.mode()!=Playback::Mode::Follow ? QStringLiteral("跟随 Spotify") :
                      play.track().available ? QStringLiteral("同步歌词栏") : QStringLiteral("歌词匹配设置"));
     openApp->setStyleSheet(look.light ?
-        "QPushButton { border:1px solid #1d5544; border-radius:18px; background:#244c42; color:#fff; padding:0; } QPushButton:hover { background:#2b6556; }" :
-        "QPushButton { border:1px solid rgba(255,255,255,90); border-radius:18px; background:rgba(0,0,0,40); padding:0; font-weight:600; } QPushButton:hover { background:rgba(255,255,255,30); border-color:#fff; }");
+        "QPushButton { outline:0; border:1px solid #1d5544; border-radius:18px; background:#244c42; color:#fff; padding:0; } QPushButton:hover { background:#2b6556; } QPushButton:focus { border:2px solid #0c1712; }" :
+        "QPushButton { outline:0; border:1px solid rgba(255,255,255,90); border-radius:18px; background:rgba(0,0,0,40); padding:0; font-weight:600; } QPushButton:hover { background:rgba(255,255,255,30); border-color:#fff; } QPushButton:focus { border:2px solid white; }");
     account->setStyleSheet(look.light ?
-        "QPushButton { color:#1a3029; background:rgba(255,255,255,130); border:1px solid rgba(0,0,0,70); border-radius:21px; padding:0; } QPushButton:hover { background:white; }" :
-        "QPushButton { background:rgba(0,0,0,42); color:#f7f9f8; border:1px solid rgba(255,255,255,108); border-radius:21px; padding:0; } QPushButton:hover { background:rgba(255,255,255,37); }");
-    welcomeHint->setToolTip(empty ? QStringLiteral("播放 Spotify 时将自动跟随当前曲目") :
+        "QPushButton { outline:0; color:#1a3029; background:rgba(255,255,255,130); border:1px solid rgba(0,0,0,70); border-radius:21px; padding:0; } QPushButton:hover { background:white; } QPushButton:focus { border:2px solid #0c1712; }" :
+        "QPushButton { outline:0; background:rgba(0,0,0,42); color:#f7f9f8; border:1px solid rgba(255,255,255,108); border-radius:21px; padding:0; } QPushButton:hover { background:rgba(255,255,255,37); } QPushButton:focus { border:2px solid white; }");
+    welcomeHint->setToolTip(empty ? QStringLiteral("本机播放 Spotify 即可跟随") :
                             play.mode()==Playback::Mode::Follow?QStringLiteral("正在跟随 Spotify"):QStringLiteral("当前为静音歌词预览"));
     cover->setAccessibleName(activate->text());
     auto *panel=static_cast<AlbumPanel *>(banner);
@@ -1277,8 +1286,10 @@ void Library::query(bool refresh)
             searchWelcome->findChild<QPushButton *>("searchConnect")->setFocus(Qt::TabFocusReason);
             return;
         }
-        showInfo(active==Page::Queue?QStringLiteral("连接 Spotify 并在设备上播放音乐，即可查看接下来播放的内容。"):
-                 QStringLiteral("连接 Spotify 账户后即可查看。仅跟随本机播放时，无需登录。"));
+        showInfo(active==Page::Queue?QStringLiteral("连接 Spotify 并播放音乐，即可查看队列。"):
+                 QStringLiteral("仅跟随本机播放时，无需连接账户。"));
+        if (auto *button=browser->findChild<QPushButton*>("resultsAccount"))
+            button->setFocus(Qt::TabFocusReason);
         return;
     }
     searching=true;

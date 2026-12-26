@@ -2,6 +2,7 @@
 #include "searchview.h"
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QLineEdit>
 #include <QMenu>
@@ -1052,6 +1053,48 @@ private slots:
         QVERIFY(play.document().lines.isEmpty());
         QVERIFY(component("homeAction")->isVisible());
     }
+    void firstUseAtMinimumSize()
+    {
+        auto original=std::move(main);
+        const auto restore=qScopeGuard([&]{main=std::move(original);});
+        main=std::make_unique<Window>(temporary.filePath("first-use.ini"));
+        main->setAttribute(Qt::WA_ShowWithoutActivating);
+        main->resize(390,460);
+        main->show();
+        QVERIFY(QTest::qWaitForWindowExposed(main.get()));
+        auto &play=main->transport();
+        QVERIFY(!play.connection().isEnabled());
+        QVERIFY(!play.playing());
+        const auto *connectButton=component("account");
+        QVERIFY(connectButton->isVisible());
+        QVERIFY(!connectButton->geometry().intersects(component("minimize")->geometry()));
+        auto *preview=qobject_cast<QPushButton *>(component("homeAction"));
+        QVERIFY(preview && preview->text().contains(QStringLiteral("静音")));
+        QVERIFY(preview->visibleRegion().contains(preview->rect().center()));
+        snapshot(*main,"01-home-minimum");
+        click("nav1");
+        QVERIFY(!connectButton->geometry().intersects(component("back")->geometry()));
+        auto *field=main->findChild<QLineEdit *>("searchQuery");
+        QVERIFY(field && field->isVisible());
+        field->setText(QStringLiteral("测试词"));
+        QTest::keyClick(field,Qt::Key_Return);
+        QCOMPARE(main->focusWidget(),component("searchConnect"));
+        snapshot(*main,"01-connect-minimum");
+        click("searchInstead");
+        QCOMPARE(field->text(),QStringLiteral("测试词"));
+        QCOMPARE(main->focusWidget(),field);
+        QVERIFY(field->placeholderText().contains(QStringLiteral("艺人")));
+        snapshot(*main,"01-lyrics-minimum");
+        click("nav3");
+        QCOMPARE(main->focusWidget(),component("resultsAccount"));
+        click("nav0");
+        click("homeCover");
+        QCOMPARE(play.mode(),Playback::Mode::Sample);
+        QVERIFY(play.playing());
+        QVERIFY(!play.connection().isEnabled());
+        QTest::keyClick(component("lyricsCanvas"),Qt::Key_Space);
+        QVERIFY(!play.playing());
+    }
     void albumAndAnimation()
     {
         click("homeAction");
@@ -1061,6 +1104,10 @@ private slots:
         QCOMPARE(play.currentLine(),5);
         QVERIFY(play.document().hasWords());
         QVERIFY(play.document().hasTranslation());
+        QVERIFY(play.playing());
+        const auto start=play.position();
+        QTRY_VERIFY(play.position()>start);
+        click("play");
         QVERIFY(!play.playing());
         QVERIFY(!play.cover().isNull());
         auto *canvas=main->findChild<Canvas *>();
@@ -1577,14 +1624,36 @@ private slots:
     void connectionDialog()
     {
         main->showHome();
+        QSignalSpy notices(&main->transport(),&Playback::notice);
         bool opened=false;
         QTimer::singleShot(80,this,[&]{
             auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
             if (!dialog) return;
+            const auto close=qScopeGuard([dialog]{dialog->reject();});
             auto *login=dialog->findChild<QPushButton *>("login");
-            opened=login && login->isVisible();
-            if (opened) snapshot(*dialog,"15-spotify-connect");
-            dialog->reject();
+            auto *id=dialog->findChild<QLineEdit *>("spotifyClientId");
+            auto *uri=dialog->findChild<QLineEdit *>("spotifyCallback");
+            auto *copy=dialog->findChild<QPushButton *>("spotifyCopy");
+            auto *problem=dialog->findChild<QLabel *>("spotifyIdProblem");
+            QVERIFY(login && login->isVisible() && id && uri && copy && problem);
+            QCOMPARE(dialog->focusWidget(),id);
+            QVERIFY(uri->isReadOnly());
+            QCOMPARE(uri->text(),QStringLiteral("http://127.0.0.1:43821/callback"));
+            snapshot(*dialog,"15-spotify-connect");
+            // Only use the in-process clipboard of the offscreen platform.
+            if (QGuiApplication::platformName()=="offscreen") {
+                copy->click();
+                QCOMPARE(QApplication::clipboard()->text(),uri->text());
+            }
+            id->setText("bad-id");
+            QTest::keyClick(id,Qt::Key_Return);
+            QVERIFY(problem->isVisible());
+            QCOMPARE(notices.count(),0);
+            QCOMPARE(dialog->focusWidget(),id);
+            QCOMPARE(id->selectedText(),QStringLiteral("bad-id"));
+            QTest::keyClick(id,Qt::Key_A);
+            QVERIFY(!problem->isVisible());
+            opened=true;
         });
         click("account");
         QVERIFY(opened);

@@ -280,10 +280,10 @@ Canvas::Canvas(Playback &player, const Style &s, QWidget *parent)
     setFocusPolicy(Qt::StrongFocus);
     lookup = new QPushButton(this);
     lookup->setObjectName("emptyLookup");
-    lookup->setStyleSheet("QPushButton {border:none; border-radius:19px; padding:0; background:rgba(255,255,255,234); color:#162221; font-weight:600;} QPushButton:hover{background:white;}");
+    lookup->setStyleSheet("QPushButton {border:2px solid transparent; outline:0; border-radius:19px; padding:0; background:rgba(255,255,255,234); color:#162221; font-weight:600;} QPushButton:hover{background:white;} QPushButton:focus{border-color:#37c995;}");
     local = new QPushButton(this);
     local->setObjectName("emptyImport");
-    local->setStyleSheet("QPushButton {border:1px solid rgba(255,255,255,112); border-radius:19px; padding:0; background:rgba(0,0,0,38); color:white;} QPushButton:hover{background:rgba(255,255,255,36);}");
+    local->setStyleSheet("QPushButton {border:1px solid rgba(255,255,255,112); outline:0; border-radius:19px; padding:0; background:rgba(0,0,0,38); color:white;} QPushButton:hover{background:rgba(255,255,255,36);} QPushButton:focus{border:2px solid white;}");
     connect(lookup,&QPushButton::clicked,this,[this]{
         if (play.identity().isEmpty()) emit sampleRequested(); else emit searchRequested();
     });
@@ -308,7 +308,7 @@ Canvas::~Canvas() = default;
 void Canvas::placeActions()
 {
     const bool waiting=play.identity().isEmpty();
-    lookup->setText(waiting ? QStringLiteral("预览示例") : QStringLiteral("搜索歌词"));
+    lookup->setText(waiting ? QStringLiteral("播放静音示例") : QStringLiteral("搜索歌词"));
     local->setText(waiting ? QStringLiteral("连接 Spotify") : QStringLiteral("导入歌词"));
     const int y=qMin(height()-44,height()/2+55);
     lookup->setGeometry(width()/2-126,y,119,38);

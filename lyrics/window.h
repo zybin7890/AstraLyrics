@@ -132,7 +132,7 @@ private:
     void showShare(int selected = -1);
     void chooseLyrics(int mode = 0);
     void saveLyrics();
-    void openSample(bool immersive = true);
+    void openSample(bool immersive = true, bool startClock = false);
     void resetMediaVolume();
     void updateTray();
     void clearHotkeys();

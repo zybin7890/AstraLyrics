@@ -8,12 +8,18 @@
 
 ## 第一次打开
 
-- **先看效果**　点首页的“预览歌词”，体验《潮汐来信》的静音时间轴。按 `Ctrl+2` 切换沉浸视图，按 `Ctrl+4` 让歌词回到侧栏。
+- **先看效果**　点首页的“播放静音示例”，体验《潮汐来信》的静音时间轴。按 `Ctrl+2` 切换沉浸视图，按 `Ctrl+4` 让歌词回到侧栏。
 - **跟随本机播放**　打开 Spotify 播放一首歌。Windows 11 使用系统媒体会话，Linux 使用 MPRIS。拖入本地 LRC 或按 `Ctrl+L` 搜索歌词。
-- **连接音乐库**　在 [Spotify 开发者面板](https://developer.spotify.com/dashboard) 的应用中登记 `http://127.0.0.1:43821/callback`，点击“连接 Spotify”，输入自己的 Client ID，按浏览器提示授权。无需把 Client Secret 填入客户端。可用功能取决于 Spotify 账户、设备、应用访问权限与地区。
+- **连接音乐库**　在 [Spotify 开发者面板](https://developer.spotify.com/dashboard) 的应用中登记 `http://127.0.0.1:43821/callback`，点击“连接 Spotify”，输入自己的 Client ID，点“在浏览器中连接”后按提示授权。无需把 Client Secret 填入客户端。可用功能取决于 Spotify 账户、设备、应用访问权限与地区。
 - **使用本机 Soloist**　想让 Spotify 在本机后台播放，可按[配对步骤](lyrics/README.md#可选的本机-soloist)选择自己的官方程序。此项默认关闭，安装包不包含 Soloist。
 
 ![播放控制、音乐库和歌词侧栏](docs/sidebar.png)
+
+## 大窗口和小窗口
+
+窗口较窄时，导航会收进顶部图标栏。点放大镜或用 Ctrl+K 打开搜索。主页和账号设置可以滚动查看。
+
+<p><img src="docs/home.png" width="70%" alt="歌词工具和播放入口"> <img src="docs/home-narrow.png" width="25%" alt="390 像素宽的首页"></p>
 
 ## 沉浸视图的操作
 
@@ -62,7 +68,7 @@ Windows 11 x64 可选当前用户安装包或便携 ZIP。便携版请完整解�
 Debian 13 amd64 下载 DEB 后，在下载目录运行以下命令。
 
 ```sh
-sudo apt install ./astralyrics_1.5.0_amd64.deb
+sudo apt install ./astralyrics_1.6.0_amd64.deb
 ```
 
 ## 许可

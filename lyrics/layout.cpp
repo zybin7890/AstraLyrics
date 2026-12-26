@@ -69,7 +69,7 @@ void Window::layoutUi()
             if (dashboard) {
                 if (w>=720) {
                     const int left=rail>100 ? rail+10 : 74;
-                    const int bound=w-(w>=930?316:198);
+                    const int bound=w-(full?178:316);
                     if (library->page()!=Library::Page::Home) put(back,left,10,42,42);
                     const int homeX=library->page()==Library::Page::Home ? left : left+46;
                     put(home,homeX,10,42,42);
@@ -81,10 +81,11 @@ void Window::layoutUi()
                 int x=qMax(100,rail+58);
                 for (auto *button:{translate,offset,edit,share,desktop,island}) {put(button,x,6,35,35);x+=38;}
             }
-            if (dashboard && w>560) {
-                account->setShort(w<930);
-                const int span=w<930 ? 40 : qMin(153,account->sizeHint().width()+8);
-                put(account,w-(full?14:151)-span,11,span,40);
+            if (dashboard) {
+                const int right=w-(full?14:151);
+                const int room=right-(library->page()==Library::Page::Home ? 61 : 102);
+                const int span=qMin(153,qMin(room,account->sizeHint().width()+8));
+                put(account,right-span,11,span,40);
             }
             if (!dashboard && w<731) {put(translate,100,6,35,35);put(edit,140,6,35,35);}
         }
@@ -316,7 +317,9 @@ void Window::paintEvent(QPaintEvent *event)
             p.drawRoundedRect(r,10,10);
             p.setPen(white(.96));
             p.setFont(textFont(15,QFont::Bold));
-            p.drawText(QRect(r.left()+18,r.top(),r.width()-128,48),Qt::AlignVCenter,QStringLiteral("正在播放"));
+            const bool waiting=play.mode()==Playback::Mode::Follow && !play.track().available;
+            p.drawText(QRect(r.left()+18,r.top(),r.width()-128,48),Qt::AlignVCenter,
+                       waiting?QStringLiteral("同步歌词"):QStringLiteral("正在播放"));
             drawCover(p,QRect(r.left()+18,r.top()+56,59,59),album,6,false);
             const auto textBox=QRect(r.left()+90,r.top()+58,r.width()-104,26);
             p.setFont(textFont(16,QFont::Bold));
@@ -365,6 +368,9 @@ void Window::paintEvent(QPaintEvent *event)
         draw(trackRect,play.title(),large?(height()<644?20:24):immersive?18:14,QFont::DemiBold,.99);
         QString artist=play.artist();
         if (play.mode()!=Playback::Mode::Follow) artist+=(artist.isEmpty()?"":"   ·   ")+play.sourceText();
+        if (play.mode()==Playback::Mode::Sample && !immersive &&
+            QFontMetrics(textFont(12,QFont::Medium)).horizontalAdvance(artist)>artistRect.width())
+            artist=play.sourceText();
         draw(artistRect,artist,large?(height()<644?15:17):immersive?14:12,QFont::Medium,.69);
     }
     auto duration=play.duration();

@@ -33,7 +33,7 @@ void Library::setupSearch()
     submit->setFixedHeight(42);
     submit->setCursor(Qt::PointingHandCursor);
     submit->setToolTip(QStringLiteral("搜索    Enter"));
-    submit->setStyleSheet("QPushButton{color:white;background:#126844;border:1px solid #398563;"
+    submit->setStyleSheet("QPushButton{color:white;background:#126844;border:1px solid #398563;outline:0;"
                           "border-radius:21px;padding:0 15px;font-weight:600;}"
                           "QPushButton:hover{background:#168854;}QPushButton:focus{border-color:#cdf7e0;}");
     searchTabs=new QWidget(browser);
@@ -105,7 +105,7 @@ void Library::setupSearch()
     icon.setDevicePixelRatio(2);
     symbol->setPixmap(icon);
     caption("connectTitle",QStringLiteral("在 Spotify 搜索音乐"),22,QFont::Bold);
-    caption("connectInfo",QStringLiteral("连接后可查找歌曲、艺人和专辑。\n只想找歌词？无需连接 Spotify。"),14,QFont::Normal);
+    caption("connectInfo",{},14,QFont::Normal);
     auto *actions=new QHBoxLayout;
     actions->setSpacing(12);
     actions->addStretch();
@@ -114,7 +114,7 @@ void Library::setupSearch()
         button->setObjectName(account?"searchConnect":"searchInstead");
         button->setFixedSize(account?126:108,40);
         button->setCursor(Qt::PointingHandCursor);
-        button->setStyleSheet(QStringLiteral("QPushButton{background:%1;color:%2;border-radius:20px;"
+        button->setStyleSheet(QStringLiteral("QPushButton{background:%1;color:%2;border-radius:20px;outline:0;"
             "border:1px solid %3;padding:0;font-weight:600;}QPushButton:hover{background:%4;}"
             "QPushButton:focus{border:2px solid white;}")
             .arg(account?"#47e28f":"#263630",account?"#10271c":"white",
@@ -166,7 +166,10 @@ void Library::layoutSearch()
     searchWelcome->setVisible(login);
     if (login) {
         searchWelcome->findChild<QLabel *>("connectArt")->setVisible(height()>409);
-        searchWelcome->findChild<QLabel *>("connectInfo")->setVisible(height()>305);
+        auto *info=searchWelcome->findChild<QLabel *>("connectInfo");
+        info->setText(height()>305 ? QStringLiteral("连接后可查找歌曲、艺人和专辑。\n搜索歌词无需连接 Spotify。") :
+                                     QStringLiteral("搜索歌词无需连接 Spotify。"));
+        info->setVisible(height()>=250);
     }
     overview->setVisible(mixed);
     if (!page) return;
@@ -183,6 +186,8 @@ void Library::layoutSearch()
     if (searchBrand->styleSheet()!=style) searchBrand->setStyleSheet(style);
     if (index==AllMusic)
         search->setPlaceholderText(width()<540?QStringLiteral("想听什么？"):QStringLiteral("想听什么？搜索歌曲、艺人或专辑"));
+    else if (index==LyricSearch)
+        search->setPlaceholderText(tiny?QStringLiteral("歌名 / 艺人"):QStringLiteral("歌名，或 歌名 / 艺人"));
     if (auto *submit=browser->findChild<QPushButton *>("searchSubmit"))
         submit->setFixedWidth(width()<530?43:91);
 }

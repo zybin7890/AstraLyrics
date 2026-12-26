@@ -81,13 +81,13 @@ Window::Window(const QString &path)
     connect(canvas,&Canvas::menuRequested,this,[this](int i,const QPoint &pt){ showMenu(pt,i,true); });
     connect(canvas,&Canvas::importRequested,this,[this]{chooseLyrics();});
     connect(canvas,&Canvas::searchRequested,this,&Window::searchLyrics);
-    connect(canvas,&Canvas::sampleRequested,this,[this]{openSample(view==View::Apple);});
+    connect(canvas,&Canvas::sampleRequested,this,[this]{openSample(view!=View::Spotify,true);});
     connect(canvas,&Canvas::accountRequested,this,[this]{play.connection().showSpotifySettings(this);});
     connect(library,&Library::sidebarRequested,this,&Window::toggleSidebar);
     connect(library,&Library::showSong,this,&Window::showSong);
     connect(library,&Library::importRequested,this,[this]{chooseLyrics();});
     connect(library,&Library::notice,this,&Window::toastText);
-    connect(library,&Library::sampleRequested,this,[this]{openSample();});
+    connect(library,&Library::sampleRequested,this,[this](bool startClock){openSample(true,startClock);});
     connect(library,&Library::requestSettings,this,[this]{showPreferences(2);});
     connect(library,&Library::floatingRequested,this,&Window::toggleFloating);
     connect(library,&Library::pinsChanged,this,&Window::refreshPins);
@@ -249,12 +249,13 @@ Floating *Window::ensureFloating(int i)
     return f;
 }
 
-void Window::openSample(bool immersive)
+void Window::openSample(bool immersive, bool startClock)
 {
     online.cancel();
     lookupDelay.stop();
     play.sample();
     showSong(immersive);
+    if (startClock && play.mode()==Playback::Mode::Sample && !play.playing()) play.toggle();
 }
 
 void Window::openFiles(const QStringList &files)

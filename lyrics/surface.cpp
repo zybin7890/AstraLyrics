@@ -474,7 +474,8 @@ void Tool::paintEvent(QPaintEvent *)
     if (hasFocus() && window()->testAttribute(Qt::WA_KeyboardFocusChange)) {
         p.setPen(QPen(white(.8),1.4));
         p.setBrush(Qt::NoBrush);
-        p.drawRoundedRect(area,8,8);
+        const auto radius=pill || primary ? area.height()/2. : 8.;
+        p.drawRoundedRect(area,radius,radius);
     }
     const int iw = symbol.isEmpty() ? 0 : iconPixels + (textMode ? 7 : 0);
     const auto caption = textMode ? fontMetrics().elidedText(text(),Qt::ElideRight,qMax(0,width()-iw-18)) : QString();
