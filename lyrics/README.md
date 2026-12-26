@@ -14,7 +14,15 @@
 
 连接 Spotify 后，在“歌单”页点“新建歌单”。默认仅你和受邀者可见，选择“公开”后，其他人可以通过链接查看。也可右键点歌曲，选择“添加到歌单”，筛选已加载的歌单或直接新建。在曲目列表中按 `Ctrl+Shift+P` 打开选择窗口，按 `Ctrl+Enter` 确认。
 
-普通登录不申请歌单写入权限。确认创建或添加时，按所选歌单的[公开或私密状态](https://developer.spotify.com/personal/documentation/web-api/concepts/playlists)请求相应权限。请在浏览器中使用同一个 Spotify 账户。写入令牌仅在本次运行中使用，到期后需要再次授权。添加前会检查已有曲目，查到相同地址会跳过。若歌单已创建但曲目添加失败，点“重试添加”即可继续。
+添加前会检查已有曲目，查到相同地址会跳过。若歌单已创建但曲目添加失败，点“重试添加”即可继续。
+
+## 编辑自己的歌单
+
+右键点击歌单，选择“编辑歌单”。也可以在歌单列表里选中歌单按 F2，或打开歌单后点标题旁的铅笔。可以[修改名称、简介和公开设置](https://developer.spotify.com/personal/documentation/web-api/reference/change-playlist-details)。公开后，任何持有链接的人都能查看。协作歌单只能设为私密。
+
+要[调整曲目顺序](https://developer.spotify.com/personal/documentation/web-api/reference/reorder-or-replace-playlists-items)，选中曲目后按 Ctrl+Shift+M，或右键选择“移动曲目”。输入目标位置，也可直接选首位或末位。按 Alt+↑ 或 Alt+↓ 会预填相邻位置，仍需确认。筛选时显示的是整份歌单中的真实位置，含界面跳过的不可用条目。同一首歌出现多次时，只移动选中的那一项。
+
+普通登录不申请歌单写入权限。确认创建、添加、编辑或移动时，才按[公开或私密状态](https://developer.spotify.com/personal/documentation/web-api/concepts/playlists)请求相应权限。修改现有歌单时按修改前的状态授权。请在浏览器中使用同一个 Spotify 账户。写入授权仅在本次运行中保留，到期后需要再次授权。若歌单已在别处更新，或未收到 Spotify 的确认，请重新打开编辑窗口核对资料，或按 F5 刷新曲目顺序。程序不会自动重发修改。
 
 Spotify [个人版](https://developer.spotify.com/personal/documentation/web-api/concepts/access-tiers)供个人非商业项目使用。应用所有者需要 Premium，可在开发者面板中另加最多五位用户。[请求额度](https://developer.spotify.com/personal/documentation/web-api/concepts/rate-limits-personal)按开发者账户共享，遇到限流请按提示稍后再试。
 
@@ -82,6 +90,8 @@ Soloist 是活动设备时，播放、跳转、音量、随机、循环和队列
 | Ctrl+1 / Ctrl+2 | 整页歌词 / 沉浸歌词 |
 | Ctrl+3 / Ctrl+4 | 主页 / 当前播放与歌词侧栏 |
 | Ctrl+L / Ctrl+F | 搜索歌词来源 / 在当前歌单或歌词中查找 |
+| F2 / Ctrl+Shift+M | 编辑歌单 / 移动选中的曲目 |
+| Alt+↑ / Alt+↓ | 预填上移或下移一位，按 Ctrl+Enter 确认 |
 | Ctrl+O / Ctrl+Shift+O | 为当前曲目导入歌词 / 单独预览文件 |
 | Ctrl+E / Ctrl+S / Ctrl+Shift+S | 编辑 / 导出 / 分享歌词 |
 | Ctrl+T | 切换翻译 |

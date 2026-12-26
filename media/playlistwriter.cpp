@@ -8,7 +8,8 @@
 using namespace spotify_data;
 namespace {
 bool validItem(const QString &uri) {return validUri(uri,"track") || validUri(uri,"episode");}
-QString itemsPath(const QString &uri) {return "/playlists/"+uri.section(':',2)+"/items";}
+QString playlistPath(const QString &uri) {return "/playlists/"+uri.section(':',2);}
+QString itemsPath(const QString &uri) {return playlistPath(uri)+"/items";}
 }
 
 PlaylistWriter::PlaylistWriter(Backend api,QObject *parent):QObject(parent),backend(std::move(api)) {}
@@ -16,12 +17,12 @@ QString PlaylistWriter::permission(bool published)
 {
     return published ? QStringLiteral("playlist-modify-public") : QStringLiteral("playlist-modify-private");
 }
-bool PlaylistWriter::needsGrant(bool published) const {return !backend.granted(permission(published));}
+bool PlaylistWriter::needsGrant(bool published) const {return !backend.granted(permission(published),account);}
 bool PlaylistWriter::busy() const
 {
     return stage==State::Loading || stage==State::Checking || stage==State::Authorizing || stage==State::Sending;
 }
-bool PlaylistWriter::editable() const {return !busy() && stage!=State::Done && stage!=State::Uncertain;}
+bool PlaylistWriter::editable() const {return !busy() && stage!=State::Done && stage!=State::Uncertain && stage!=State::Blocked;}
 void PlaylistWriter::change(State value,const QString &message)
 {
     stage=value;
@@ -31,7 +32,7 @@ void PlaylistWriter::change(State value,const QString &message)
 
 void PlaylistWriter::get(const QString &path,std::function<void(const QJsonObject &)> done)
 {
-    backend.request(path,{},{},[self=QPointer(this),done=std::move(done)](const QJsonObject &data,const QString &error,bool){
+    backend.request("GET",path,{},{},[self=QPointer(this),done=std::move(done)](const QJsonObject &data,const QString &error,bool){
         if (!self) return;
         if (!error.isEmpty()) self->change(State::Failed,error);
         else done(data);
@@ -94,7 +95,7 @@ void PlaylistWriter::create(const QString &name,const QString &description,bool 
     identify([this,description]{
         QJsonObject body{{"name",target.playlist.title},{"public",target.published}};
         if (!description.trimmed().isEmpty()) body.insert("description",description.trimmed());
-        authorize(body);
+        authorize([this,body]{submit(body);});
     });
 }
 
@@ -129,7 +130,7 @@ void PlaylistWriter::inspect(int offset)
             }
         }
         const int end=offset+int(rows.size());
-        if (end==data.value("total").toInt()) {authorize();return;}
+        if (end==data.value("total").toInt()) {authorize([this]{submit();});return;}
         if (rows.isEmpty() || data.value("next").toString().isEmpty()) {
             change(State::Failed,"歌单读取不完整，未添加曲目。");
             return;
@@ -139,15 +140,15 @@ void PlaylistWriter::inspect(int offset)
     });
 }
 
-void PlaylistWriter::authorize(QJsonObject details)
+void PlaylistWriter::authorize(std::function<void()> send)
 {
-    if (!needsGrant(target.published)) {submit(details);return;}
+    if (!needsGrant(target.published)) {send();return;}
     change(State::Authorizing,"请在浏览器中用当前 Spotify 账户授权。");
-    backend.authorize(permission(target.published),account,[self=QPointer(this),details](const QString &error){
+    backend.authorize(permission(target.published),account,[self=QPointer(this),send=std::move(send)](const QString &error){
         if (!self) return;
         if (!error.isEmpty()) self->change(State::Failed,error);
         else if (self->needsGrant(self->target.published)) self->change(State::Failed,"没有获得歌单写入权限。");
-        else self->submit(details);
+        else send();
     });
 }
 
@@ -157,7 +158,7 @@ void PlaylistWriter::submit(const QJsonObject &details)
     const QString path=creating ? QStringLiteral("/me/playlists") : itemsPath(target.playlist.uri);
     const auto body=creating ? details : QJsonObject{{"uris",QJsonArray{track}}};
     change(State::Sending,creating ? "正在创建歌单…" : "正在添加曲目…");
-    backend.request(path,body,permission(target.published),[self=QPointer(this),this,creating](const QJsonObject &data,const QString &error,bool uncertain){
+    backend.request("POST",path,body,permission(target.published),[self=QPointer(this),this,creating](const QJsonObject &data,const QString &error,bool uncertain){
         if (!self) return;
         if (uncertain || (creating && error.isEmpty() && !validUri(data.value("uri").toString(),"playlist"))) {
             change(State::Uncertain,"Spotify 未确认写入结果，请先在 Spotify 核对再重试。");
@@ -182,5 +183,126 @@ void PlaylistWriter::submit(const QJsonObject &details)
             emit written(target.playlist,false);
         }
         change(State::Done,made && !track.isEmpty() ? "已创建歌单并添加曲目" : made ? "已创建歌单" : "已添加到歌单");
+    });
+}
+
+void PlaylistWriter::readTarget(const QString &uri,std::function<void(const Target &)> done)
+{
+    get(playlistPath(uri)+"?fields=uri,name,description,public,collaborative,owner(id),snapshot_id,items(total)",
+        [this,uri,done=std::move(done)](const QJsonObject &data){
+        Target list;
+        list.playlist.uri=data.value("uri").toString();
+        list.playlist.title=data.value("name").toString();
+        list.description=data.value("description").toString();
+        list.snapshot=data.value("snapshot_id").toString();
+        list.published=data.value("public").toBool();
+        list.shared=data.value("collaborative").toBool();
+        list.count=data.value("items").toObject().value("total").toInt(-1);
+        if (list.playlist.uri!=uri || data.value("owner").toObject().value("id").toString().isEmpty()) {
+            change(State::Failed,"无法核对歌单和所有者，请稍后重试。");return;
+        }
+        if (data.value("owner").toObject().value("id").toString()!=owner) {
+            change(State::Blocked,"仅支持管理自己创建的歌单。");return;
+        }
+        if (list.playlist.title.isEmpty() || list.snapshot.isEmpty() || list.count<0 ||
+            !data.value("public").isBool() || !data.value("collaborative").isBool() ||
+            (!data.value("description").isString() && !data.value("description").isNull())) {
+            change(State::Failed,"歌单信息不完整，请稍后重试。");return;
+        }
+        done(list);
+    });
+}
+
+void PlaylistWriter::manage(const QString &playlist,const SpotifyItem &selection)
+{
+    if (!editable() || !target.snapshot.isEmpty()) return;
+    if (!validUri(playlist,"playlist") ||
+        (!selection.uri.isEmpty() && (!validItem(selection.uri) || selection.position<0))) {
+        change(State::Blocked,"无法确认歌单或曲目位置，请刷新歌单。");return;
+    }
+    source=selection.uri.isEmpty()?-1:selection.position;
+    track=selection.uri;
+    identify([this,playlist]{
+        change(State::Loading,"正在读取歌单信息…");
+        readTarget(playlist,[this](const Target &list){
+            if (source<0) {target=list;change(State::Ready);return;}
+            if (source>=list.count || list.count<2) {
+                change(State::Blocked,"歌单没有可移动的位置，请刷新歌单。");return;
+            }
+            // The same URI may occur more than once. Check just the selected
+            // absolute slot, including positions skipped in filtered views.
+            get(itemsPath(list.playlist.uri)+"?limit=1&offset="+QString::number(source)+
+                "&additional_types=track,episode&fields=offset,total,items(item(uri))",
+                [this,list](const QJsonObject &data){
+                const auto rows=data.value("items").toArray();
+                if (data.value("offset").toInt(-1)!=source || data.value("total").toInt(-1)!=list.count ||
+                    rows.size()!=1 || rows.first().toObject().value("item").toObject().value("uri").toString()!=track) {
+                    change(State::Blocked,"曲目位置已变化，请刷新歌单后重新选择。");return;
+                }
+                target=list;
+                change(State::Ready);
+            });
+        });
+    });
+}
+
+void PlaylistWriter::revise(const QString &name,const QString &description,bool published)
+{
+    if (!editable() || target.snapshot.isEmpty() || source>=0) return;
+    const auto title=name.trimmed();
+    if (title.isEmpty() || (name!=target.playlist.title && title.size()>100) ||
+        (description!=target.description && description.size()>300) || (target.shared && published)) {
+        change(State::Failed,"请检查名称、简介与公开设置。");return;
+    }
+    QJsonObject changes;
+    if (name!=target.playlist.title && title!=target.playlist.title) changes.insert("name",title);
+    if (description!=target.description) changes.insert("description",description);
+    if (published!=target.published) changes.insert("public",published);
+    if (!changes.isEmpty()) commit(changes);
+}
+
+void PlaylistWriter::moveItem(int destination)
+{
+    if (!editable() || target.snapshot.isEmpty() || source<0 || destination==source) return;
+    if (destination<0 || destination>=target.count) {change(State::Failed,"目标位置超出歌单范围。");return;}
+    // Spotify's insert_before is measured before taking out the source.
+    commit({{"range_start",source},{"range_length",1},{"insert_before",destination+int(destination>source)},
+            {"snapshot_id",target.snapshot}});
+}
+
+void PlaylistWriter::commit(QJsonObject changes)
+{
+    authorize([this,changes]{
+        // Consent may have taken minutes. Compare the current version after
+        // consent and never replay a move against a newer list automatically.
+        change(State::Checking,"正在核对歌单版本…");
+        readTarget(target.playlist.uri,[this,changes](const Target &fresh){
+            const bool moving=source>=0;
+            if (fresh.snapshot!=target.snapshot || fresh.published!=target.published || fresh.shared!=target.shared ||
+                fresh.count!=target.count || fresh.playlist.title!=target.playlist.title || fresh.description!=target.description) {
+                change(State::Blocked,moving?"歌单已在别处更新，未移动曲目。请刷新后重试。":
+                    "歌单已在别处更新，未提交修改。请重新打开编辑窗口。");return;
+            }
+            const auto path=playlistPath(target.playlist.uri)+(moving?"/items":"");
+            change(State::Sending,moving?"正在移动曲目…":"正在保存歌单…");
+            backend.request("PUT",path,changes,permission(target.published),
+                            [self=QPointer(this),this,moving,changes](const QJsonObject &result,const QString &error,bool uncertain){
+                if (!self) return;
+                const auto snapshot=result.value("snapshot_id").toString();
+                if (uncertain || (error.isEmpty() && moving && snapshot.isEmpty())) {
+                    change(State::Uncertain,moving?"未收到 Spotify 确认。请先刷新歌单核对位置。":
+                        "未收到 Spotify 确认。请重新打开编辑窗口核对修改。");return;
+                }
+                if (!error.isEmpty()) {change(State::Failed,error);return;}
+                if (moving) target.snapshot=snapshot;
+                else {
+                    target.playlist.title=changes.value("name").toString(target.playlist.title);
+                    target.description=changes.value("description").toString(target.description);
+                    target.published=changes.value("public").toBool(target.published);
+                }
+                emit written(target.playlist,false);
+                change(State::Done,moving?"已移动曲目":"已保存歌单");
+            });
+        });
     });
 }

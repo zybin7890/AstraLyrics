@@ -63,6 +63,12 @@ Astra Lyrics 是独立客户端。Spotify 为 Spotify AB 的商标。软件包�
 
 <img src="docs/playlist-picker.png" width="342" alt="选择歌单"> <img src="docs/playlist-create.png" width="342" alt="新建私密歌单">
 
+## 编辑自己的歌单
+
+选中自己的歌单按 F2，可修改名称、简介和公开状态。选中一首歌，按 Ctrl+Shift+M 移到指定位置，或按 Alt+↑、Alt+↓ 预选相邻位置。确认前可查看原位置和目标位置。在筛选结果中移动时仍按完整歌单计数，同一首歌重复出现时只移动选中的一项。
+
+<img src="docs/playlist-edit.png" width="310" alt="修改歌单信息"> <img src="docs/playlist-move.png" width="342" alt="把第 53 项移到首位">
+
 ## 在歌单中查找
 
 打开长歌单后按 Ctrl+F，用曲名、艺人或专辑查找。多个关键词用空格隔开。按回车进入结果，按 Esc 清除并回到原来的位置。在专辑页可添加或移除收藏。
@@ -76,7 +82,7 @@ Windows 11 x64 可选当前用户安装包或便携 ZIP。便携版请完整解�
 Debian 13 amd64 下载 DEB 后，在下载目录运行以下命令。
 
 ```sh
-sudo apt install ./astralyrics_1.7.0_amd64.deb
+sudo apt install ./astralyrics_1.8.0_amd64.deb
 ```
 
 ## 许可

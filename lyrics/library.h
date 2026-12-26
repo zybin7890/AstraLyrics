@@ -85,6 +85,7 @@ private:
         QMap<int,SpotifyPage> pages;
         QString term, error;
         int row=-1, scroll=0;
+        int movedTo=-1;
         int nextMissing() const;
         int loaded() const;
         bool filtering() const { return !term.isEmpty(); }
@@ -142,7 +143,10 @@ private:
     QHash<QString,SpotifyItem> pendingAlbums;
     QPushButton *saveCollection=nullptr, *saveSelection=nullptr;
     QPushButton *newPlaylist=nullptr, *addPlaylist=nullptr;
+    QPushButton *editDetails=nullptr, *moveTrack=nullptr;
     void updatePlaylistActions(const SpotifyItem &song);
+    void managePlaylist(SpotifyItem target,SpotifyItem song={},int step=0);
+    void renamePlaylist(const SpotifyItem &target);
     struct AlbumAction { QString icon, label, hint; bool enabled; };
     AlbumAction albumAction(const QString &uri) const;
     void updateAlbumButtons();

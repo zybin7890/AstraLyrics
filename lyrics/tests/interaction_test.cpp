@@ -825,6 +825,23 @@ private slots:
         snapshot(*main,"28-playlists-new");
         bool form=false;
         QObject dialogs;
+        auto menuOffers=[&](const QString &action,const QString &shot){
+            bool visible=false;
+            QObject watch;
+            QTimer::singleShot(50,&watch,[&]{
+                auto *menu=qobject_cast<QMenu *>(QApplication::activePopupWidget());
+                if (!menu) return;
+                const auto close=qScopeGuard([menu]{menu->close();});
+                auto *command=menu->findChild<QAction *>(action);
+                if (!command || !command->isEnabled()) return;
+                menu->setActiveAction(command);
+                snapshot(*menu,shot);
+                visible=true;
+            });
+            rows->customContextMenuRequested(rows->visualItemRect(rows->currentItem()).center());
+            QVERIFY(visible);
+        };
+        menuOffers("menuEditPlaylist","34-playlist-edit-menu");
         QTimer::singleShot(60,&dialogs,[&]{
             auto *panel=qobject_cast<QDialog *>(QApplication::activeModalWidget());
             if (!panel) return;
@@ -847,6 +864,11 @@ private slots:
         QCoreApplication::processEvents();
         auto *add=component("playlistAdd");
         QVERIFY(add && add->isVisible() && !newPlaylist->isVisible());
+        auto *move=component("playlistMove"),*details=component("playlistEdit");
+        QVERIFY(move && details && move->isVisible() && details->isVisible());
+        QVERIFY(move->geometry().left()>field->geometry().right());
+        QVERIFY(details->geometry().left()>component("playCollection")->geometry().right());
+        QVERIFY(details->geometry().right()<component("refreshList")->geometry().left());
         QVERIFY(!add->geometry().intersects(component("addToQueue")->geometry()));
         QVERIFY(component("openResult")->geometry().right()<library->width());
         QVERIFY(component("previousPage")->geometry().left()>=0);
@@ -868,6 +890,32 @@ private slots:
         QTest::keyClick(rows,Qt::Key_P,Qt::ControlModifier|Qt::ShiftModifier);
         QCOMPARE(invoked.count(),1);
         QVERIFY(picker);
+        // A synthetic connection signal does not issue credentials. The
+        // management dialogs must stay read-only when the profile GET fails.
+        auto keyboard=[&](Qt::Key key,Qt::KeyboardModifiers mods,const QString &title){
+            main->activateWindow();
+            QTRY_VERIFY(main->isActiveWindow());
+            rows->setFocus(Qt::TabFocusReason);
+            QTRY_VERIFY(rows->hasFocus());
+            bool opened=false;
+            QObject watch;
+            QTimer::singleShot(60,&watch,[&]{
+                auto *panel=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                if (!panel) return;
+                auto *hint=panel->findChild<QLabel *>("playlistFeedback");
+                auto *button=panel->findChild<QPushButton *>("playlistSubmit");
+                opened=panel->windowTitle()==title && hint && hint->text().contains("Spotify") &&
+                       button && button->text()=="重新读取";
+                panel->reject();
+            });
+            QTest::keyClick(rows,key,mods);
+            QVERIFY(opened);
+            main->activateWindow();
+            QTRY_VERIFY(main->isActiveWindow());
+            rows->setFocus(Qt::TabFocusReason);
+        };
+        keyboard(Qt::Key_F2,Qt::NoModifier,"编辑歌单");
+        keyboard(Qt::Key_M,Qt::ControlModifier|Qt::ShiftModifier,"移动曲目");
         QCOMPARE(library->page(),Library::Page::Playlist);
         main->resize(1150,754);
         main->activateWindow();
@@ -892,6 +940,8 @@ private slots:
         QVERIFY(matches->text().contains("14"));
         QVERIFY(status->text().contains("56"));
         QCOMPARE(rows->item(0)->text(),rows->item(13)->text());
+        QCOMPARE(rows->item(0)->data(Qt::AccessibleDescriptionRole).toString(),"歌单第 1 项");
+        QCOMPARE(rows->item(13)->data(Qt::AccessibleDescriptionRole).toString(),"歌单第 53 项");
         field->setText("missing");
         QCOMPARE(rows->count(),0);
         QVERIFY(!component("showAlbum")->isVisible());
@@ -915,6 +965,8 @@ private slots:
         rows->scrollToBottom();
         const auto filtered=rows->verticalScrollBar()->value();
         snapshot(*main,"30-playlist-filter");
+        keyboard(Qt::Key_Up,Qt::AltModifier,"移动曲目");
+        QCOMPARE(rows->currentRow(),13);
         browse("showAlbum");
         QVERIFY(!field->isVisible());
         deliver({first.items.mid(0,7),-1,7});
@@ -948,6 +1000,7 @@ private slots:
         QCOMPARE(field->text(),QString("echo 岛屿"));
         QCOMPARE(rows->currentRow(),13);
         QCOMPARE(rows->verticalScrollBar()->value(),filtered);
+        menuOffers("menuMoveTrack","35-playlist-move-menu");
         bool offered=false;
         QTimer::singleShot(60,this,[&]{
             auto *menu=qobject_cast<QMenu *>(QApplication::activePopupWidget());

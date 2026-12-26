@@ -12,15 +12,16 @@ public:
         SpotifyItem playlist;
         bool published=false, shared=false;
         int count=-1;
+        QString description,snapshot;
     };
     using Reply=std::function<void(const QJsonObject &,const QString &,bool uncertain)>;
     using Approval=std::function<void(const QString &)>;
     struct Backend {
-        std::function<void(const QString &path,const QJsonObject &body,const QString &scope,Reply)> request;
+        std::function<void(const QByteArray &method,const QString &path,const QJsonObject &body,const QString &scope,Reply)> request;
         std::function<void(const QString &scope,const QString &account,Approval)> authorize;
-        std::function<bool(const QString &scope)> granted;
+        std::function<bool(const QString &scope,const QString &account)> granted;
     };
-    enum class State { Ready, Loading, Checking, Authorizing, Sending, Failed, Uncertain, Duplicate, Done };
+    enum class State { Ready, Loading, Checking, Authorizing, Sending, Failed, Blocked, Uncertain, Duplicate, Done };
     explicit PlaylistWriter(Backend backend,QObject *parent=nullptr);
     State state() const {return stage;}
     bool busy() const;
@@ -34,6 +35,9 @@ public:
     void loadMore();
     void create(const QString &name,const QString &description,bool published,const QString &item={});
     void add(const QString &playlist,const QString &item);
+    void manage(const QString &playlist,const SpotifyItem &selection={});
+    void revise(const QString &name,const QString &description,bool published);
+    void moveItem(int destination); // Absolute zero-based position after the move.
 signals:
     void changed();
     void written(const SpotifyItem &playlist,bool created);
@@ -44,12 +48,15 @@ private:
     State stage=State::Ready;
     QString feedback,owner,account,track;
     int next=0;
+    int source=-1;
     bool made=false;
     static QString permission(bool published);
     void change(State value,const QString &message={});
     void identify(std::function<void()> then);
     void get(const QString &path,std::function<void(const QJsonObject &)> done);
     void inspect(int offset);
-    void authorize(QJsonObject details={});
+    void authorize(std::function<void()> send);
     void submit(const QJsonObject &details={});
+    void readTarget(const QString &uri,std::function<void(const Target &)> done);
+    void commit(QJsonObject changes);
 };

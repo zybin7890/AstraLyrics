@@ -6,6 +6,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QTest>
@@ -35,12 +36,25 @@ QJsonObject shelf() {
         target("午后收音机","spotify:playlist:"+QString(22,'Q'),false)
     }}};
 }
+QJsonObject details(bool published=false,bool mine=true,bool shared=false) {
+    auto data=target("沿海公路 · 夜航歌单",playlist,published,mine,shared);
+    data.insert("snapshot_id","version-one");
+    data.insert("description","从山谷到海岸，适合出发时听。");
+    data.insert("items",QJsonObject{{"total",56}});
+    return data;
+}
+SpotifyItem occurrence() {
+    auto selected=song;
+    selected.position=52;
+    return selected;
+}
 QJsonObject page(int offset=0,QString uri={},bool more=false) {
     QJsonArray rows;
     if (!uri.isEmpty()) rows.append(QJsonObject{{"item",QJsonObject{{"uri",uri}}}});
     return {{"offset",offset},{"items",rows},{"total",offset+int(rows.size())+int(more)},{"next",more?"ignored":""}};
 }
 struct Fixture {
+    QByteArray method;
     QString path,scope,requested,identity;
     int requests=0,posts=0,prompts=0;
     QSet<QString> approved;
@@ -48,8 +62,9 @@ struct Fixture {
     PlaylistWriter::Reply pending;
     PlaylistWriter::Approval waiting;
     PlaylistWriter::Backend api() {
-        return {[this](const QString &p,const QJsonObject &data,const QString &grant,PlaylistWriter::Reply reply){
+        return {[this](const QByteArray &verb,const QString &p,const QJsonObject &data,const QString &grant,PlaylistWriter::Reply reply){
                     QVERIFY(!pending);
+                    method=verb;
                     path=p;scope=grant;body=data;pending=std::move(reply);
                     ++requests;
                     if (!data.isEmpty()) ++posts;
@@ -58,7 +73,7 @@ struct Fixture {
                     QVERIFY(!waiting);
                     ++prompts;requested=grant;identity=user;waiting=std::move(approve);
                 },
-                [this](const QString &grant){return approved.contains(grant);}};
+                [this](const QString &grant,const QString &){return approved.contains(grant);}};
     }
     void answer(const QJsonObject &response,const QString &error={},bool uncertain=false) {
         QVERIFY(pending);
@@ -74,6 +89,24 @@ struct Fixture {
         answer(profile);
         QCOMPARE(path,"/me/playlists?limit=50&offset=0");
         answer(shelf());
+    }
+    void open(QJsonObject data,bool move=false,QString selected=song.uri) {
+        QCOMPARE(path,"/me");
+        answer(profile);
+        QCOMPARE(method,"GET");
+        QVERIFY(path.startsWith("/playlists/"+playlist.section(':',2)+"?fields="));
+        QVERIFY(path.contains("snapshot_id"));
+        QVERIFY(scope.isEmpty());
+        answer(data);
+        if (move) {
+            QCOMPARE(method,"GET");
+            QVERIFY(path.contains("/items?limit=1&offset=52&"));
+            auto slot=page(52,selected);
+            slot["total"]=56;
+            answer(slot);
+        }
+        QCOMPARE(prompts,0);
+        QCOMPARE(posts,0);
     }
 };
 }
@@ -187,6 +220,192 @@ private slots:
         writer.create("晚风","",true);
         QCOMPARE(f.posts,1);
         QCOMPARE(f.requests,3);
+    }
+    void ownershipAndStalePositions() {
+        for (bool shared:{false,true}) {
+            Fixture f;
+            PlaylistWriter writer(f.api());
+            writer.manage(playlist);
+            f.open(details(false,false,shared));
+            QCOMPARE(writer.state(),State::Blocked);
+            writer.revise("不能写","",false);
+            QCOMPARE(f.prompts,0);
+            QCOMPARE(f.posts,0);
+        }
+        Fixture missing;
+        PlaylistWriter malformed(missing.api());
+        malformed.manage(playlist);
+        auto incomplete=details();
+        incomplete.remove("snapshot_id");
+        missing.open(incomplete);
+        QCOMPARE(malformed.state(),State::Failed);
+        malformed.moveItem(0);
+        QCOMPARE(missing.prompts,0);
+        Fixture wrong;
+        PlaylistWriter shifted(wrong.api());
+        shifted.manage(playlist,occurrence());
+        wrong.open(details(),true,"spotify:track:"+QString(22,'Y'));
+        QCOMPARE(shifted.state(),State::Blocked);
+        shifted.moveItem(1);
+        QCOMPARE(wrong.posts,0);
+        for (bool moving:{false,true}) {
+            Fixture f;
+            PlaylistWriter writer(f.api());
+            writer.manage(playlist,moving?occurrence():SpotifyItem{});
+            f.open(details(),moving);
+            if (moving) writer.moveItem(0);
+            else writer.revise("新标题","",false);
+            f.authorize();
+            QCOMPARE(f.method,"GET");
+            auto changed=details();
+            if (moving) changed.insert("snapshot_id","concurrent-version");
+            else changed.insert("description","新简介");
+            f.answer(changed);
+            QCOMPARE(writer.state(),State::Blocked);
+            QCOMPARE(f.posts,0);
+            QVERIFY(!writer.editable());
+        }
+    }
+    void ownedDetailsEditor() {
+        Fixture f;
+        QWidget parent;
+        parent.resize(390,460);
+        PlaylistEditor panel(&parent);
+        PlaylistWriter writer(f.api());
+        QSignalSpy writes(&writer,&PlaylistWriter::written);
+        panel.setup(writer,SpotifyItem{"沿海公路 · 夜航歌单",{},{},playlist});
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        f.open(details());
+        QVERIFY(panel.width()<=390 && panel.height()<=460);
+        auto *name=panel.findChild<QLineEdit *>("playlistName");
+        auto *description=panel.findChild<QPlainTextEdit *>("playlistDescription");
+        auto *submit=panel.findChild<QPushButton *>("playlistSubmit");
+        QVERIFY(name && description && submit && !submit->isEnabled());
+        QCOMPARE(name->text(),details().value("name").toString());
+        QCOMPARE(description->toPlainText(),details().value("description").toString());
+        snapshot(panel,"details");
+        name->setText("   ");
+        QVERIFY(!submit->isEnabled());
+        name->setText("  海岸线与晚风  ");
+        description->setPlainText(QString(301,QChar('z')));
+        QVERIFY(!submit->isEnabled());
+        description->clear();
+        click(panel,"playlistPublic");
+        snapshot(panel,"publish");
+        QVERIFY(submit->text().contains("公开"));
+        QCOMPARE(f.prompts,0);
+        panel.activateWindow();
+        QTRY_VERIFY(panel.isActiveWindow());
+        QTest::keyClick(name,Qt::Key_Return,Qt::ControlModifier);
+        QCOMPARE(f.requested,privateScope);
+        QCOMPARE(f.identity,account);
+        QCOMPARE(f.posts,0);
+        f.authorize();
+        QVERIFY(f.path.contains("snapshot_id"));
+        f.answer(details());
+        QCOMPARE(f.method,"PUT");
+        QCOMPARE(f.path,"/playlists/"+playlist.section(':',2));
+        const QJsonObject changes{{"name","海岸线与晚风"},{"description",""},{"public",true}};
+        QCOMPARE(f.body,changes);
+        QCOMPARE(f.scope,privateScope);
+        QTest::keyClick(&panel,Qt::Key_Escape);
+        QVERIFY(panel.isVisible());
+        QCOMPARE(f.posts,1);
+        f.answer({});
+        QCOMPARE(writes.count(),1);
+        QCOMPARE(writer.destination().playlist.title,"海岸线与晚风");
+        QVERIFY(writer.destination().published);
+        QCOMPARE(panel.result(),int(QDialog::Accepted));
+    }
+    void collaborativeAndFailedEdit() {
+        Fixture f;
+        PlaylistEditor panel;
+        PlaylistWriter writer(f.api());
+        panel.setup(writer,SpotifyItem{"沿海公路",{},{},playlist});
+        panel.show();
+        f.open(details(false,true,true));
+        auto *publish=panel.findChild<QPushButton *>("playlistPublic");
+        QVERIFY(publish && !publish->isEnabled());
+        writer.revise("不能公开","",true);
+        QCOMPARE(f.prompts,0);
+        auto *name=panel.findChild<QLineEdit *>("playlistName");
+        name->setText("新的标题");
+        snapshot(panel,"collaborative");
+        click(panel,"playlistSubmit");
+        f.authorize("授权账户与当前 Spotify 账户不符，未写入歌单。");
+        snapshot(panel,"wrong-account");
+        QCOMPARE(f.posts,0);
+        click(panel,"playlistSubmit");
+        f.authorize();
+        f.answer(details(false,true,true));
+        const QJsonObject patch{{"name","新的标题"}};
+        QCOMPARE(f.body,patch);
+        f.answer({},"请求受限，60 秒后重试。");
+        QCOMPARE(writer.state(),State::Failed);
+        QCOMPARE(name->text(),"新的标题");
+        QCOMPARE(f.posts,1);
+        click(panel,"playlistCancel");
+    }
+    void moveSingleOccurrence() {
+        Fixture f;
+        QWidget parent;
+        parent.resize(354,460);
+        PlaylistEditor panel(&parent);
+        PlaylistWriter writer(f.api());
+        panel.setup(writer,SpotifyItem{"沿海公路",{},{},playlist},occurrence(),-1);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        f.open(details(true),true);
+        QVERIFY(panel.width()<=354 && panel.height()<=460);
+        auto *submit=panel.findChild<QPushButton *>("playlistSubmit");
+        QVERIFY(submit && submit->isEnabled());
+        QCOMPARE(panel.destination(),51);
+        click(panel,"playlistDown");
+        QVERIFY(!submit->isEnabled());
+        click(panel,"playlistFirst");QCOMPARE(panel.destination(),0);
+        click(panel,"playlistLast");QCOMPARE(panel.destination(),55);
+        click(panel,"playlistUp");QCOMPARE(panel.destination(),54);
+        auto *pos=panel.findChild<QLineEdit *>("playlistPosition");
+        pos->setText("57");QVERIFY(!submit->isEnabled());
+        pos->setText("56");
+        snapshot(panel,"move-narrow");
+        click(panel,"playlistSubmit");
+        QCOMPARE(f.requested,publicScope);
+        f.authorize();
+        QCOMPARE(f.method,"GET");
+        f.answer(details(true));
+        QCOMPARE(f.method,"PUT");
+        QCOMPARE(f.path,"/playlists/"+playlist.section(':',2)+"/items");
+        const QJsonObject expected{{"range_start",52},{"range_length",1},{"insert_before",56},{"snapshot_id","version-one"}};
+        QCOMPARE(f.body,expected);
+        writer.moveItem(13);
+        QCOMPARE(f.posts,1);
+        f.answer(added);
+        QCOMPARE(writer.destination().snapshot,"version-two");
+        QCOMPARE(panel.result(),int(QDialog::Accepted));
+    }
+    void uncertainMove() {
+        Fixture f;
+        f.approved.insert(privateScope);
+        PlaylistEditor panel;
+        PlaylistWriter writer(f.api());
+        panel.setup(writer,SpotifyItem{"沿海公路",{},{},playlist},occurrence());
+        panel.show();
+        f.open(details(),true);
+        click(panel,"playlistFirst");
+        snapshot(panel,"move-first");
+        click(panel,"playlistSubmit");
+        f.answer(details());
+        QCOMPARE(f.body.value("insert_before").toInt(-1),0);
+        QCOMPARE(f.body.value("range_start").toInt(-1),52);
+        QCOMPARE(f.prompts,0);
+        f.answer({});
+        QCOMPARE(writer.state(),State::Uncertain);
+        writer.moveItem(0);
+        QCOMPARE(f.posts,1);
+        QVERIFY(!panel.findChild<QPushButton *>("playlistSubmit")->isVisible());
+        snapshot(panel,"uncertain");
     }
     void newPrivatePlaylist() {
         Fixture f;

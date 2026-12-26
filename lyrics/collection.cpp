@@ -64,6 +64,17 @@ void Library::setupPlaylistSearch()
     retryScan->setCursor(Qt::PointingHandCursor);
     retryScan->setToolTip(QStringLiteral("从中断的页面继续检索"));
     bar->addWidget(retryScan);
+    moveTrack=new QPushButton(actionIcon("list-ordered"),QStringLiteral("移动曲目"),findBar);
+    moveTrack->setObjectName("playlistMove");
+    moveTrack->setToolTip("移动选中曲目    Ctrl+Shift+M");
+    moveTrack->setAccessibleName("移动曲目");
+    moveTrack->setCursor(Qt::PointingHandCursor);
+    moveTrack->setStyleSheet(addToQueue->styleSheet());
+    moveTrack->setFixedHeight(38);
+    bar->addWidget(moveTrack);
+    connect(moveTrack,&QPushButton::clicked,this,[this]{
+        managePlaylist(collection,listing.items.value(results->currentRow()));
+    });
     static_cast<QVBoxLayout *>(browser->layout())->insertWidget(1,findBar);
     connect(playlistSearch,&QLineEdit::textChanged,this,&Library::filterPlaylist);
     connect(playlistSearch,&QLineEdit::returnPressed,this,[this]{
