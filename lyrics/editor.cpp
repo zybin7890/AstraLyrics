@@ -1,9 +1,12 @@
 #include "window.h"
+#include "timecode.h"
+#include <QTextBoundaryFinder>
 #include <QApplication>
 #include <QClipboard>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -25,6 +28,37 @@ namespace Lyrics {
 namespace {
 const QString filters=QStringLiteral("歌词 (*.lrc *.elrc *.lys *.ll *.yrc *.qrc *.ttml *.srt *.vtt *.txt);;所有文件 (*)");
 const QString exportFilters=QStringLiteral("增强 LRC (*.lrc);;标准 LRC (*.lrc);;Lyricify Syllable (*.lys);;SRT 字幕 (*.srt);;纯文本 (*.txt)");
+const QRegularExpression rowTag(R"(^\s*\[(\d{1,6}:\d{1,2}(?:[.,]\d{1,9})?)\]\s*)");
+const QRegularExpression wordTag(R"(<(\d{1,6}:\d{1,2}(?:[.,]\d{1,9})?)>)");
+
+qint64 milliseconds(const QRegularExpressionMatch &match)
+{
+    const auto bytes=match.captured(1).toLatin1();
+    return lyric_time_ms(bytes.constData(),bytes.size());
+}
+
+bool isLyric(const QString &text)
+{
+    const auto body=text.trimmed();
+    return !body.isEmpty() && (!body.startsWith('[') || rowTag.match(body).hasMatch());
+}
+
+// Consecutive same-time LRC rows are one unit, including translation and phonetics.
+QTextBlock afterGroup(QTextBlock block,qint64 start)
+{
+    auto next=block.next();
+    while (start>=0 && next.isValid() && milliseconds(rowTag.match(next.text()))==start)
+        next=next.next();
+    return next;
+}
+
+void advanceLine(QTextCursor &cursor,QTextBlock next)
+{
+    while (next.isValid() && !isLyric(next.text())) next=next.next();
+    if (next.isValid()) cursor.setPosition(next.position());
+    else cursor.movePosition(QTextCursor::EndOfBlock);
+}
+
 QString safeName(QString title)
 {
     title.replace(QRegularExpression(R"([/\\:*?"<>|])"),"_");
@@ -112,7 +146,17 @@ void Window::showEditor(int selected)
     clock->setFont(textFont(17,QFont::DemiBold));
     header->addWidget(clock);
     auto *playPause=button(play.playing()?"pause":"play",QStringLiteral("播放 / 暂停"),"editorPlayback");
-    playPause->setEnabled(play.canPlay());
+    // Untimed text has no transport duration. Keep a private, silent stopwatch
+    // until the user applies or closes the editor.
+    const bool silent=(play.mode()==Playback::Mode::Preview && !play.canPlay()) ||
+                      (play.mode()==Playback::Mode::Follow && !play.track().available);
+    QElapsedTimer stopwatch;
+    qint64 pausedAt=0;
+    auto position=[&]()->qint64{
+        return silent ? pausedAt+(stopwatch.isValid()?stopwatch.elapsed():0) : play.position();
+    };
+    playPause->setText(silent?QStringLiteral("无声计时  F6"):QStringLiteral("播放 / 暂停  F6"));
+    playPause->setEnabled(silent || play.canPlay());
     header->addWidget(playPause);
     v->addLayout(header);
     auto *tools=new QHBoxLayout;
@@ -125,6 +169,15 @@ void Window::showEditor(int selected)
     for (auto *b:{load,time,syllable,translation,side,harmony}) tools->addWidget(b);
     tools->addStretch();
     v->addLayout(tools);
+    auto *timing=new QHBoxLayout;
+    auto *step=button("audio-lines",QStringLiteral("逐字打点  F8"),"editorStep");
+    auto *replay=button("skip-back",QStringLiteral("从本行播放  F7"),"editorReplay");
+    auto *undo=button("rotate-ccw",QStringLiteral("撤销  Ctrl+Z"),"editorUndo");
+    for (auto *b:{step,replay,undo}) timing->addWidget(b);
+    auto *guide=new QLabel(QStringLiteral("每字按一次 F8，行尾再按一次收尾换行"));
+    guide->setWordWrap(true);
+    timing->addWidget(guide,1);
+    v->addLayout(timing);
     auto *split=new QSplitter;
     auto *source=new QPlainTextEdit;
     source->setObjectName("lyricsSource");
@@ -151,15 +204,30 @@ void Window::showEditor(int selected)
     apply->setDefault(true);
     commands->addWidget(save);commands->addStretch();commands->addWidget(cancel);commands->addWidget(apply);
     v->addLayout(commands);
+    undo->setEnabled(false);
+    connect(source,&QPlainTextEdit::undoAvailable,undo,&QPushButton::setEnabled);
+    connect(undo,&QPushButton::clicked,source,[source]{source->undo();source->setFocus();});
     Document parsed;
     QString savedPath;
     QString savedRaw;
     const QString identity=play.identity();
+    QTimer delay;
+    bool structured=false;
     auto refresh=[&]{
+        delay.stop();
         int i=preview->currentRow();
         if (i<0) i=qMax(0,selected>=0?selected:play.currentLine());
         QString error;
-        parsed=Document::parse(source->toPlainText(),&error);
+        const auto raw=source->toPlainText();
+        const auto view=QStringView(raw).trimmed();
+        structured=view.startsWith(u"<tt") || view.startsWith(u"<?xml") ||
+                   view.startsWith(u"WEBVTT") || raw.contains("-->");
+        parsed=Document::parse(raw,&error);
+        if (parsed.timed && !structured) {
+            static const QRegularExpression untimed(R"((?m)^[^\S\n]*[^\s\[{\n])");
+            if (untimed.match(raw).hasMatch())
+                error=QStringLiteral("还有歌词未标时间，请继续打点或另存原文。Ctrl+Enter 标行，F8 逐字。");
+        }
         preview->clear();
         for (const auto &line:std::as_const(parsed.lines)) {
             QString row=parsed.timed?stamp(line.start)+"   ":QString();
@@ -167,6 +235,7 @@ void Window::showEditor(int selected)
             if (line.harmony) row+=QStringLiteral("和声  ");
             row+=line.text.isEmpty()?QStringLiteral("···"):line.text;
             if (!line.translation.isEmpty()) row+="\n"+line.translation;
+            if (!line.phonetic.isEmpty()) row+="\n"+line.phonetic;
             auto *item=new QListWidgetItem(row,preview);
             item->setToolTip(row);
         }
@@ -174,29 +243,153 @@ void Window::showEditor(int selected)
         message->setText(error.isEmpty()?QStringLiteral("%1 行 · %2    Ctrl+Enter 标记当前行，双击右侧歌词跳转。")
             .arg(parsed.lines.size()).arg(parsed.hasWords()?QStringLiteral("逐字"):parsed.timed?QStringLiteral("逐行"):QStringLiteral("未打轴")):error);
         apply->setEnabled(error.isEmpty());
-        side->setEnabled(parsed.timed);harmony->setEnabled(parsed.timed);
+        side->setEnabled(parsed.timed && error.isEmpty());
+        harmony->setEnabled(side->isEnabled());
+    };
+    auto canEdit=[&]{
+        if (play.identity()!=identity) {
+            message->setText(QStringLiteral("曲目已切换，请先另存当前内容。"));
+            return false;
+        }
+        if (delay.isActive() && !source->document()->isUndoAvailable()) refresh();
+        if (structured) {
+            message->setText(QStringLiteral("请先导出为增强 LRC，再进行打轴。"));
+            return false;
+        }
+        return true;
+    };
+    auto collides=[&](QTextBlock row,qint64 now){
+        auto previous=row.previous();
+        while (previous.isValid() && !isLyric(previous.text())) previous=previous.previous();
+        if (!previous.isValid() || milliseconds(rowTag.match(previous.text()))!=now) return false;
+        message->setText(QStringLiteral("与上一行时间相同，请先按 F6 开始计时。"));
+        return true;
     };
     auto stampLine=[&]{
+        if (!canEdit()) return;
         auto cursor=source->textCursor();
-        const auto text=cursor.block().text();
-        static const QRegularExpression tag(R"(^\s*(\[\d+:\d+(?:[.,]\d+)?\])*)");
+        auto block=cursor.block();
+        while (block.isValid() && !isLyric(block.text())) block=block.next();
+        if (!block.isValid()) {message->setText(QStringLiteral("请先输入歌词。"));return;}
+        const auto old=milliseconds(rowTag.match(block.text()));
+        while (old>=0 && block.previous().isValid() && milliseconds(rowTag.match(block.previous().text()))==old)
+            block=block.previous();
+        const auto next=afterGroup(block,old);
+        const auto now=qMax<qint64>(0,position()+play.offset()+parsed.offset);
+        if (collides(block,now)) return;
+        QStringList rows;
+        for (auto row=block;row!=next;row=row.next()) {
+            auto text=row.text();
+            text.remove(0,rowTag.match(text).capturedLength());
+            if (rowTag.match(text).hasMatch()) {
+                message->setText(QStringLiteral("请将一行多个时间戳拆成独立行后打点。"));
+                return;
+            }
+            QString shifted;
+            qsizetype pos=0;
+            auto tags=wordTag.globalMatch(text);
+            while (tags.hasNext()) {
+                auto m=tags.next();
+                const auto adjusted=milliseconds(m)+(old>=0?now-old:0);
+                if (adjusted<0) {message->setText(QStringLiteral("字轴超出时间范围。"));return;}
+                shifted+=text.mid(pos,m.capturedStart()-pos)+"<"+stamp(adjusted)+">";
+                pos=m.capturedEnd();
+            }
+            rows<<"["+stamp(now)+"]"+shifted+text.mid(pos);
+        }
         cursor.beginEditBlock();
-        cursor.movePosition(QTextCursor::StartOfBlock);
-        cursor.movePosition(QTextCursor::Right,QTextCursor::KeepAnchor,int(tag.match(text).capturedLength()));
-        cursor.insertText("["+stamp(play.lyricPosition())+"]");
-        cursor.movePosition(QTextCursor::NextBlock);
+        cursor.setPosition(block.position());
+        cursor.setPosition(next.isValid()?next.position()-1:source->document()->characterCount()-1,QTextCursor::KeepAnchor);
+        cursor.insertText(rows.join('\n'));
+        advanceLine(cursor,next);
         cursor.endEditBlock();
         source->setTextCursor(cursor);source->setFocus();
     };
-    QTimer delay;
+    auto stampWord=[&]{
+        if (!canEdit()) return;
+        auto cursor=source->textCursor();
+        const auto block=cursor.block();
+        auto text=block.text();
+        const auto prefix=rowTag.match(text);
+        const auto start=milliseconds(prefix);
+        if (cursor.hasSelection() || (start<0 && prefix.hasMatch()) || !isLyric(text) ||
+            (start>=0 && rowTag.match(text.mid(prefix.capturedLength())).hasMatch()) ||
+            (start>=0 && block.previous().isValid() && milliseconds(rowTag.match(block.previous().text()))==start)) {
+            message->setText(QStringLiteral("请将光标放在单一时间戳的原文行或纯文本行。"));
+            return;
+        }
+        const auto now=qMax<qint64>(0,position()+play.offset()+parsed.offset);
+        if (start<0 && collides(block,now)) return;
+        int pos=qMax(cursor.positionInBlock(),int(prefix.capturedLength()));
+        if (start<0 && pos>0) {
+            message->setText(QStringLiteral("未打轴的行请从行首开始。"));
+            return;
+        }
+        auto tags=wordTag.globalMatch(text);
+        int replace=0;
+        qint64 previous=-1,following=-1;
+        while (tags.hasNext()) {
+            const auto tag=tags.next();
+            if (tag.capturedEnd()<=pos) previous=milliseconds(tag);
+            else if (tag.capturedStart()>pos) {following=milliseconds(tag);break;}
+            else { pos=int(tag.capturedStart());replace=int(tag.capturedLength()); }
+        }
+        if (pos==text.size() && previous>=0 && text.endsWith('>')) {
+            message->setText(QStringLiteral("本行已经收尾，可撤销后重新打点。"));
+            return;
+        }
+        if (now<start || now<=previous || (following>=0 && now>=following)) {
+            message->setText(QStringLiteral("打点时间应在相邻字轴之间，请调整播放位置。"));
+            return;
+        }
+        int end=pos+replace;
+        const bool finish=end==text.size();
+        if (!finish) {
+            QTextBoundaryFinder boundary(QTextBoundaryFinder::Grapheme,text);
+            boundary.setPosition(end);
+            end=int(boundary.toNextBoundary());
+            while (end<text.size() && text.at(end).isSpace()) ++end;
+        }
+        const auto next=afterGroup(block,start);
+        cursor.beginEditBlock();
+        cursor.setPosition(block.position()+pos);
+        cursor.setPosition(block.position()+pos+replace,QTextCursor::KeepAnchor);
+        cursor.insertText((start<0?"["+stamp(now)+"]":QString())+"<"+stamp(now)+">");
+        if (finish) advanceLine(cursor,next);
+        else cursor.setPosition(cursor.position()+end-pos-replace);
+        cursor.endEditBlock();
+        source->setTextCursor(cursor);source->setFocus();
+    };
     delay.setSingleShot(true);delay.setInterval(180);
     connect(&delay,&QTimer::timeout,&dialog,refresh);
     connect(source,&QPlainTextEdit::textChanged,&dialog,[&]{delay.start();});
     connect(time,&QPushButton::clicked,&dialog,stampLine);
-    auto *shortcut=new QShortcut(QKeySequence("Ctrl+Return"),&dialog);
-    connect(shortcut,&QShortcut::activated,&dialog,stampLine);
+    auto bind=[&](const QString &key,QPushButton *target){
+        auto *shortcut=new QShortcut(QKeySequence(key),&dialog);
+        shortcut->setAutoRepeat(false);
+        connect(shortcut,&QShortcut::activated,target,&QPushButton::click);
+    };
+    bind("Ctrl+Return",time);
+    bind("Ctrl+Enter",time);
+    bind("F6",playPause);
+    bind("F8",step);
+    bind("F7",replay);
+    connect(step,&QPushButton::clicked,&dialog,stampWord);
+    connect(replay,&QPushButton::clicked,&dialog,[&]{
+        if (!canEdit() || (!silent && !play.canSeek())) return;
+        const auto at=milliseconds(rowTag.match(source->textCursor().block().text()));
+        if (at<0) {message->setText(QStringLiteral("请先用 Ctrl+Enter 标记当前行。"));return;}
+        const auto from=qMax<qint64>(0,at-parsed.offset-play.offset());
+        if (silent) {pausedAt=from;stopwatch.start();}
+        else {
+            play.seek(from);
+            if (!play.playing() && play.canPlay()) play.toggle();
+        }
+        source->setFocus();
+    });
     connect(syllable,&QPushButton::clicked,&dialog,[&]{
-        source->insertPlainText("<"+stamp(play.lyricPosition())+">");source->setFocus();
+        if (!canEdit()) return;
+        source->insertPlainText("<"+stamp(position()+play.offset()+parsed.offset)+">");source->setFocus();
     });
     auto loadText=[&](bool supplement){
         auto path=QFileDialog::getOpenFileName(&dialog,QStringLiteral("打开歌词"),prefs.value("files/dir").toString(),filters);
@@ -206,6 +399,7 @@ void Window::showEditor(int selected)
         if (!error.isEmpty()) {message->setText(error);return;}
         if (supplement) {
             refresh();
+            if (!apply->isEnabled()) return;
             if (!parsed.attach(other)) {message->setText(QStringLiteral("没有匹配到译文"));return;}
             source->setPlainText(parsed.serialize(Format::EnhancedLrc));look.translate=true;
         } else { source->setPlainText(other.raw);savedPath=path;savedRaw=other.raw; }
@@ -217,7 +411,7 @@ void Window::showEditor(int selected)
     auto role=[&](bool backing){
         refresh();
         const int row=preview->currentRow();
-        if (row<0 || row>=parsed.lines.size() || !parsed.timed) return;
+        if (!apply->isEnabled() || row<0 || row>=parsed.lines.size() || !parsed.timed) return;
         auto &line=parsed.lines[row];
         if (backing) line.harmony=!line.harmony;else line.right=!line.right;
         source->setPlainText(parsed.serialize(Format::Syllable));
@@ -229,10 +423,21 @@ void Window::showEditor(int selected)
     connect(harmony,&QPushButton::clicked,&dialog,[&]{role(true);});
     connect(preview,&QListWidget::itemActivated,&dialog,[&](QListWidgetItem *item){
         const auto i=preview->row(item);
-        if (i>=0 && i<parsed.lines.size() && play.identity()==identity && parsed.timed)
-            play.seek(parsed.lines[i].start-parsed.offset-play.offset());
+        if (i<0 || i>=parsed.lines.size() || play.identity()!=identity || !parsed.timed) return;
+        const auto from=qMax<qint64>(0,parsed.lines[i].start-parsed.offset-play.offset());
+        if (!silent) play.seek(from);
+        else {
+            pausedAt=from;
+            if (stopwatch.isValid()) stopwatch.start();
+        }
     });
-    connect(playPause,&QPushButton::clicked,&dialog,[&]{if (play.identity()==identity) play.toggle();});
+    connect(playPause,&QPushButton::clicked,&dialog,[&]{
+        if (play.identity()!=identity) return;
+        if (!silent) play.toggle();
+        else if (stopwatch.isValid()) {pausedAt=position();stopwatch.invalidate();}
+        else stopwatch.start();
+        source->setFocus();
+    });
     connect(cancel,&QPushButton::clicked,&dialog,&QDialog::reject);
     connect(save,&QPushButton::clicked,&dialog,[&]{
         auto path=QFileDialog::getSaveFileName(&dialog,QStringLiteral("另存歌词原文"),safeName(play.title()),
@@ -245,15 +450,16 @@ void Window::showEditor(int selected)
     connect(apply,&QPushButton::clicked,&dialog,[&]{
         refresh();
         if (identity!=play.identity()) {message->setText(QStringLiteral("曲目已切换。请先将当前内容另存为本地文件。"));return;}
-        if (!parsed.lines.isEmpty()) dialog.accept();
+        if (apply->isEnabled() && !parsed.lines.isEmpty()) dialog.accept();
     });
     QTimer display;
     auto clockTick=[&]{
-        clock->setText(stamp(play.lyricPosition()));
-        playPause->setIcon(actionIcon(play.playing()?"pause":"play"));
+        clock->setText(stamp(position()+play.offset()+parsed.offset));
+        replay->setEnabled(play.identity()==identity && (silent || play.canSeek()));
+        playPause->setIcon(actionIcon((silent?stopwatch.isValid():play.playing())?"pause":"play"));
     };
     connect(&display,&QTimer::timeout,&dialog,clockTick);
-    display.start(85);clockTick();refresh();
+    display.start(85);refresh();clockTick();source->setFocus();
     if (dialog.exec()==QDialog::Accepted) {
         if (play.mode()==Playback::Mode::Follow && !play.track().available) {
             const auto title=parsed.title.isEmpty()?QStringLiteral("本地歌词"):parsed.title;

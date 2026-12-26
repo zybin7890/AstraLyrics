@@ -6,6 +6,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmapCache>
+#include <QStyle>
 #include <QStyleFactory>
 #include <QToolTip>
 #include <QWindow>
@@ -94,8 +95,9 @@ QImage coverSquare(const QImage &cover, int pixels)
 {
     if (cover.isNull() || pixels <= 0) return {};
     const int side = qMin(cover.width(), cover.height());
-    return cover.copy((cover.width()-side)/2, (cover.height()-side)/2, side, side)
-        .scaled(pixels, pixels, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    const auto square=cover.width()==cover.height() ? cover :
+        cover.copy((cover.width()-side)/2, (cover.height()-side)/2, side, side);
+    return square.scaled(pixels, pixels, Qt::KeepAspectRatio, Qt::SmoothTransformation);
 }
 
 void drawCover(QPainter &p, const QRectF &r, const QImage &image, qreal radius, bool shadow)
@@ -231,7 +233,8 @@ QIcon actionIcon(const QString &name)
 
 void applyPalette()
 {
-    QApplication::setStyle(QStyleFactory::create("Fusion"));
+    if (QApplication::style()->name()!=QLatin1String("fusion"))
+        QApplication::setStyle(QStyleFactory::create("Fusion"));
     QApplication::setFont(textFont(14));
     QPalette p;
     p.setColor(QPalette::Window, QColor("#1d242a"));

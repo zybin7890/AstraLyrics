@@ -372,10 +372,16 @@ struct SpotifyClient::Impl {
         get(Shelf::Recent,"/me/player/recently-played?limit=30");
         get(Shelf::Playlists,"/me/playlists?limit=20");
     }
-    void list(const QString &path) {
+    void list(const QString &path,bool overview=false) {
         const int serial=++listGeneration;
-        api("GET",path,{},[this,serial,path](const QJsonObject &o) {
+        api("GET",path,{},[this,serial,path,overview](const QJsonObject &o) {
             if (serial!=listGeneration) return;
+            if (overview) {
+                const auto result=searchOverview(o);
+                if (result) emit q.overviewReady(*result);
+                else emit q.pageFailed("Spotify 未返回有效的搜索结果，请稍后重试。");
+                return;
+            }
             const auto entries=path=="/me/player/queue" ? o.value("queue") :
                                path.startsWith("/search?type=artist") ? o.value("artists").toObject().value("items") :
                                path.startsWith("/search?type=album") ? o.value("albums").toObject().value("items") :
@@ -542,8 +548,8 @@ void SpotifyClient::setEnabled(bool enabled){
 void SpotifyClient::cancelList(){++d->listGeneration;}
 void SpotifyClient::search(const QString &query,SpotifySearch type,int offset){
     const QString path=searchPath(query,type,offset);
-    if(path.isEmpty()){cancelList();emit pageFailed("请输入搜索词，或选择有效的页码。");return;}
-    d->list(path);
+    if(path.isEmpty()){cancelList();emit pageFailed("请输入 1 至 250 个字符，或选择有效的页码。");return;}
+    d->list(path,type==SpotifySearch::All);
 }
 void SpotifyClient::savedAlbums(int offset){d->list("/me/albums"+page(offset));}
 void SpotifyClient::artistAlbums(const QString &uri,SpotifyReleases group,int offset){

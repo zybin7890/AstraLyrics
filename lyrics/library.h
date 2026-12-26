@@ -5,6 +5,7 @@
 #include <spotifyclient.h>
 #include <lyricslookup.h>
 #include <QMap>
+#include <memory>
 
 class QComboBox;
 class QHBoxLayout;
@@ -16,6 +17,7 @@ class QStackedWidget;
 class QToolButton;
 class QVBoxLayout;
 namespace Lyrics {
+class SearchView;
 
 class Library final : public QWidget {
     Q_OBJECT
@@ -86,6 +88,17 @@ private:
         int loaded() const;
         bool filtering() const { return !term.isEmpty(); }
     } playlist;
+    struct SearchSession {
+        struct Position {
+            int offset=0,row=0,scroll=0;
+            QString key;
+        };
+        QString term;
+        SpotifyOverview overview;
+        quint64 revision=0;
+        QMap<int,SpotifyPage> pages;
+        QHash<int,Position> positions;
+    };
     struct Location {
         Page page;
         int scope,offset,row,scroll;
@@ -95,7 +108,26 @@ private:
         bool pending;
         SpotifyReleases group;
         Playlist playlist;
+        std::shared_ptr<SearchSession> music;
     };
+    std::shared_ptr<SearchSession> music;
+    std::unique_ptr<Location> lastSearch;
+    SearchView *overview=nullptr;
+    QWidget *searchTabs=nullptr;
+    QWidget *searchWelcome=nullptr;
+    QLabel *searchBrand=nullptr;
+    QList<QPushButton *> searchChoices;
+    int currentScope=0,waitingScope=-1,waitingOffset=0;
+    quint64 searchRevision=0;
+    bool showingOverview=false;
+    QString searchHint;
+    void setupSearch();
+    void layoutSearch();
+    void switchScope(int mode);
+    void rememberSearch();
+    void receiveOverview(const SpotifyOverview &result);
+    bool restoreSearch(bool focus);
+    void focusResults();
     QHBoxLayout *collectionActions, *resultActions;
     QLineEdit *playlistSearch=nullptr;
     QPushButton *retryScan=nullptr;
@@ -127,7 +159,7 @@ private:
     QTimer coverDelay;
     QSet<QString> requestedCovers;
     QList<LyricMatch> candidates;
-    void query();
+    void query(bool refresh=false);
     void refreshSearch();
     void navigate(Page page, const QString &term, int mode, const SpotifyItem &target={}, const Location *restore=nullptr);
     void viewTracks(const SpotifyPage &page);

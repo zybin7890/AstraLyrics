@@ -1,4 +1,5 @@
 #include "window.h"
+#include "searchview.h"
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -313,6 +314,237 @@ private slots:
         QCOMPARE(rows->count(),0);
         click("back");
         QCOMPARE(library->page(),Library::Page::Home);
+        QVERIFY(!api->connected() && !main->transport().connection().isEnabled());
+    }
+    void mixedSearch()
+    {
+        auto original=std::move(main);
+        const auto restore=qScopeGuard([&]{main=std::move(original);});
+        main=std::make_unique<Window>(temporary.filePath("mixed.ini"));
+        main->resize(1280,856);
+        main->show();
+        QVERIFY(QTest::qWaitForWindowExposed(main.get()));
+        main->activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(main.get()));
+        auto *api=main->transport().connection().spotify();
+        auto *library=main->findChild<Library *>();
+        auto *field=main->findChild<QLineEdit *>("searchQuery");
+        auto *global=main->findChild<QLineEdit *>("globalSearch");
+        auto *rows=main->findChild<QListWidget *>("libraryResults");
+        auto *scope=main->findChild<QComboBox *>("searchScope");
+        QVERIFY(!api->connected() && !main->transport().connection().isEnabled());
+        QVERIFY(library && field && global && rows && scope);
+        QVERIFY(!component("searchOverview"));
+        click("nav1");
+        QVERIFY(component("searchConnect")->isVisible());
+        snapshot(*main,"35-search-offline");
+        click("searchInstead");
+        QVERIFY(component("searchSources")->isVisible());
+        click("nav0");
+        // Only view state and in-memory data are provided. No client tokens,
+        // real cover URLs, playback service or lyric providers are used.
+        api->connectionChanged(true);
+        QSignalSpy rejected(api,&SpotifyClient::pageFailed);
+        auto guardedClick=[&](const QString &name){const QSignalBlocker offline(api);click(name);};
+        SpotifyOverview data;
+        QHash<QString,QImage> covers;
+        const QStringList names={"潮汐研究所","潮汐边界","潮汐航线","落日潮汐","午夜观测站","银蓝海岸","潮汐计划","候鸟","雾岛电台","潮汐与风"};
+        const QStringList titles={"潮汐来信","在潮汐之前","潮汐以北","夏末航行","潮汐之间","离岸五公里","无人岛屿","漫游指北","星光落进海底","海边的灯"};
+        auto art=[&](int i){
+            const QString url="fixture:cover/"+QString::number(i);
+            QImage image(360,360,QImage::Format_RGB32);
+            QPainter p(&image);
+            p.setRenderHint(QPainter::Antialiasing);
+            const int hue=(176+i*47)%360;
+            QLinearGradient g(30,0,240,360);
+            g.setColorAt(0,QColor::fromHsv((hue+35)%360,163,60));
+            g.setColorAt(.58,QColor::fromHsv(hue,140,188));
+            g.setColorAt(1,QColor::fromHsv((hue+324)%360,95,253));
+            p.fillRect(image.rect(),g);
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(255,246,202,224));
+            if (i<10) {
+                p.drawEllipse(96+(i*71)%119,50+(i*27)%75,108,108);
+                for (int j=0;j<5;++j) {
+                    p.setBrush(QColor::fromHsv((hue+16+j*8)%360,163,190-31*j,195));
+                    p.drawEllipse((i*419+j*90)%510-550,134+j*37,921,738);
+                }
+            } else {
+                p.translate(180,180);
+                p.rotate((i-10)*31-26);
+                for (int j=0;j<8;++j) {
+                    p.setBrush(QColor::fromHsv((hue+18*j)%360,100,218-17*j,206));
+                    p.drawRoundedRect(-198+28*j,-117+10*j,252-17*j,220-15*j,40,40);
+                }
+                p.setBrush(QColor(255,248,220));
+                p.drawEllipse(39,-28,56,56);
+            }
+            p.end();
+            covers.insert(url,image);
+            return url;
+        };
+        for (int i=0;i<10;++i) {
+            const QString id(22,QChar('A'+i));
+            SpotifyItem artist{names[i],{},{}, "spotify:artist:"+id,art(i)};
+            SpotifyItem record{titles[(i+3)%10],names[i],{},"spotify:album:"+id,art(10+i)};
+            record.releaseDate=QString::number(2026-i);
+            record.albumType="album";
+            record.artists={{artist.title,artist.uri}};
+            SpotifyItem track{titles[i],names[i],record.title,"spotify:track:"+id,record.imageUrl,166000+i*13900};
+            track.albumUri=record.uri;
+            track.artists=record.artists;
+            data.artists.items<<artist;
+            data.albums.items<<record;
+            data.tracks.items<<track;
+        }
+        data.tracks.total=14;
+        data.tracks.nextOffset=10;
+        data.best=data.artists.items.first();
+        auto sendArt=[&]{
+            for (auto it=covers.cbegin();it!=covers.cend();++it) api->coverReady(it.key(),it.value());
+            QCoreApplication::processEvents();
+        };
+        global->setText("潮汐");
+        {const QSignalBlocker offline(api);QTest::keyClick(global,Qt::Key_Return);}
+        auto *overview=main->findChild<SearchView *>("searchOverview");
+        QVERIFY(overview);
+        QCOMPARE(scope->currentIndex(),AllMusic);
+        QTest::keyClick(field,Qt::Key_Return); // duplicate submit while pending
+        click("searchTracks");
+        click("searchAll");
+        QCOMPARE(rejected.count(),0);
+        api->pageReady(data.tracks);
+        QCOMPARE(rows->count(),0);
+        api->overviewReady(data);
+        sendArt();
+        QVERIFY(overview->isVisible() && !rows->isVisible());
+        QVERIFY(component("searchBest0")->isVisible() && component("searchSong3")->isVisible());
+        QVERIFY(!component("searchSong4")->isVisible());
+        field->deselect();
+        snapshot(*main,"36-search-overview");
+        main->resize(405,738);
+        QCoreApplication::processEvents();
+        QVERIFY(component("searchAlbums")->isVisible() && component("searchLyrics")->isVisible());
+        QVERIFY(overview->horizontalScrollBar()->maximum()==0);
+        QVERIFY(!component("searchSong0")->geometry().intersects(component("searchBest0")->geometry()));
+        snapshot(*main,"37-search-narrow");
+        main->resize(390,460);
+        QCoreApplication::processEvents();
+        QVERIFY(scope->isVisible() && !component("searchTabs")->isVisible());
+        QVERIFY(field->width()>125);
+        snapshot(*main,"37-search-compact");
+        main->resize(1280,856);
+        QCoreApplication::processEvents();
+        guardedClick("searchSong0Artist");
+        QCOMPARE(library->page(),Library::Page::Artist);
+        api->pageReady(data.albums);
+        click("back");
+        QVERIFY(overview->isVisible());
+        QCOMPARE(main->focusWidget(),component("searchSong0"));
+        field->setFocus();
+        QTest::keyClick(field,Qt::Key_Down);
+        QCOMPARE(main->focusWidget(),component("searchSong0"));
+        QTest::keyClick(main->focusWidget(),Qt::Key_Left);
+        QCOMPARE(main->focusWidget(),component("searchBest0"));
+        QTest::keyClick(main->focusWidget(),Qt::Key_Right);
+        QCOMPARE(main->focusWidget()->objectName(),QStringLiteral("searchSong0"));
+        QSignalSpy enqueued(overview,&SearchView::queued);
+        {const QSignalBlocker offline(api);QTest::keyClick(main->focusWidget(),Qt::Key_Return,Qt::ControlModifier);}
+        QCOMPARE(enqueued.count(),1);
+        bool options=false;
+        QTimer::singleShot(35,this,[&]{
+            if (auto *menu=qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
+                QStringList labels;
+                for (const auto *action:menu->actions()) labels<<action->text();
+                options=labels.contains("查找歌词") && labels.contains("加入播放队列") && labels.contains("查看艺人");
+                menu->close();
+            }
+        });
+        {const QSignalBlocker offline(api);QTest::keyClick(main->focusWidget(),Qt::Key_Menu);}
+        QVERIFY(options);
+        QTest::keyClick(main->focusWidget(),Qt::Key_End);
+        const auto key=main->focusWidget()->objectName();
+        QVERIFY(key.startsWith("searchAlbum"));
+        const int scroll=overview->verticalScrollBar()->value();
+        QVERIFY(scroll>0);
+        snapshot(*main,"38-search-shelves");
+        {const QSignalBlocker offline(api);QTest::keyClick(main->focusWidget(),Qt::Key_Return);}
+        QCOMPARE(library->page(),Library::Page::Album);
+        api->pageReady(data.tracks);
+        click("back");
+        QCOMPARE(library->page(),Library::Page::Search);
+        QCOMPARE(main->focusWidget()->objectName(),key);
+        QCOMPARE(overview->verticalScrollBar()->value(),scroll);
+        QTest::keyClick(main->focusWidget(),Qt::Key_Home);
+        click("moreSongs");
+        QCOMPARE(scope->currentIndex(),Songs);
+        QCOMPARE(rows->count(),10);
+        QVERIFY(component("addToQueue")->isVisible());
+        rows->setCurrentRow(8);
+        const int rowScroll=rows->verticalScrollBar()->value();
+        click("searchArtists");
+        QCOMPARE(rows->count(),10);
+        QVERIFY(!component("addToQueue")->isVisible());
+        sendArt();
+        snapshot(*main,"39-search-artists");
+        QTest::keyClick(rows,Qt::Key_2,Qt::AltModifier);
+        QCOMPARE(rows->currentRow(),8);
+        QCOMPARE(rows->verticalScrollBar()->value(),rowScroll);
+        guardedClick("nextPage");
+        api->pageReady({data.tracks.items.mid(0,4),-1,14});
+        QCOMPARE(rows->count(),4);
+        click("searchAll");
+        click("searchTracks");
+        QCOMPARE(rows->count(),4);
+        click("previousPage");
+        QCOMPARE(rows->count(),10);
+        QTest::keyClick(rows,Qt::Key_Tab,Qt::ControlModifier);
+        QCOMPARE(scope->currentIndex(),Artists);
+        guardedClick("openResult");
+        QCOMPARE(library->page(),Library::Page::Artist);
+        api->pageReady(data.albums);
+        click("back");
+        QCOMPARE(scope->currentIndex(),Artists);
+        guardedClick("searchAlbums");
+        QVERIFY(component("saveAlbum")->isVisible());
+        rows->setCurrentRow(4);
+        click("nav0");
+        click("nav1");
+        QCOMPARE(scope->currentIndex(),Albums);
+        QCOMPARE(rows->currentRow(),4);
+        QCOMPARE(rejected.count(),0); // no extra page request on tab changes or return
+        QTest::keyClick(main.get(),Qt::Key_Left,Qt::AltModifier);
+        QCOMPARE(scope->currentIndex(),AllMusic);
+        click("searchLyrics");
+        QVERIFY(component("searchSources")->isVisible());
+        QVERIFY(!overview->isVisible());
+        api->overviewReady(data);
+        QVERIFY(!overview->isVisible());
+        click("searchAll");
+        QVERIFY(overview->isVisible());
+        field->selectAll();
+        QTest::keyClicks(field,"abc");
+        QVERIFY(!overview->isVisible());
+        guardedClick("searchSubmit");
+        QTest::keyClicks(field,"d");
+        api->overviewReady(data); // old response after an edit
+        QVERIFY(!overview->isVisible());
+        guardedClick("searchSubmit");
+        api->overviewReady({});
+        QVERIFY(!overview->isVisible());
+        QVERIFY(component("libraryStatus")->isVisible());
+        guardedClick("searchSubmit");
+        {const QSignalBlocker offline(api);QTest::keyClick(field,Qt::Key_F5);}
+        SpotifyOverview partial;
+        partial.albums.items=data.albums.items.mid(0,2);
+        api->overviewReady(partial);
+        sendArt();
+        QVERIFY(overview->isVisible());
+        QVERIFY(!component("searchBest0"));
+        QVERIFY(component("searchAlbum1")->isVisible());
+        api->connectionChanged(false);
+        QVERIFY(!overview->isVisible() && !component("searchAlbum1"));
+        QVERIFY(component("searchConnect")->isVisible());
         QVERIFY(!api->connected() && !main->transport().connection().isEnabled());
     }
     void artistsAndLibrary()
@@ -1126,6 +1358,120 @@ private slots:
             main->toggleFloating(i);
             QVERIFY(!f->isVisible());
         }
+    }
+    void editorSilentTiming()
+    {
+        auto &play=main->transport();
+        write("无声计时.txt","纸灯\n风停");
+        play.openLyrics(temporary.filePath("无声计时.txt"),true);
+        main->showSong(true);
+        bool done=false;
+        QTimer::singleShot(70,this,[&]{
+            auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            const auto close=qScopeGuard([&]{dialog->reject();});
+            auto *edit=dialog->findChild<QPlainTextEdit *>("lyricsSource");
+            auto *apply=dialog->findChild<QPushButton *>("editorApply");
+            QVERIFY(edit && apply);
+            // An active modal widget can precede X11 activation. Shortcuts
+            // are dispatched only after the dialog actually owns focus.
+            dialog->activateWindow();
+            QVERIFY(QTest::qWaitForWindowActive(dialog));
+            edit->setFocus();
+            QTRY_VERIFY(edit->hasFocus());
+            QTest::keyClick(edit,Qt::Key_Return,Qt::ControlModifier);
+            QTest::keyClick(edit,Qt::Key_Return,Qt::ControlModifier);
+            QCOMPARE(edit->toPlainText(),QString("[00:00.000]纸灯\n风停"));
+            QTest::keyClick(edit,Qt::Key_F6);
+            QTest::qWait(250);
+            QTRY_VERIFY(!apply->isEnabled());
+            QTest::keyClick(edit,Qt::Key_F6);
+            QTest::keyClick(edit,Qt::Key_Return,Qt::ControlModifier);
+            QTRY_VERIFY(apply->isEnabled());
+            const auto sample=Document::parse(edit->toPlainText());
+            QCOMPARE(sample.lines.size(),2);
+            QVERIFY(sample.lines.last().start>=200);
+            QVERIFY(!play.playing());
+            done=true;
+        });
+        click("edit");
+        QVERIFY(done);
+        QVERIFY(!play.document().timed);
+    }
+    void editorTiming()
+    {
+        auto &play=main->transport();
+        write("纸灯实验.lrc","[00:00.000]纸灯实验\n[00:20.000]终点");
+        play.openLyrics(temporary.filePath("纸灯实验.lrc"),true);
+        play.setOffset(100);
+        main->showSong(true);
+        bool done=false;
+        QTimer::singleShot(70,this,[&]{
+            auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            const auto close=qScopeGuard([&]{if (dialog->isVisible()) dialog->reject();});
+            auto *edit=dialog->findChild<QPlainTextEdit *>("lyricsSource");
+            auto *undo=dialog->findChild<QPushButton *>("editorUndo");
+            auto *apply=dialog->findChild<QPushButton *>("editorApply");
+            QVERIFY(edit && undo && apply);
+            edit->setPlainText("[ti:纸灯实验]\n[offset:200]\n\n纸灯\n\n风停");
+            edit->setFocus();
+            QTest::qWait(250);
+            play.seek(700);
+            QTest::keyClick(edit,Qt::Key_Return,Qt::ControlModifier);
+            QCOMPARE(edit->toPlainText(),QString("[ti:纸灯实验]\n[offset:200]\n\n[00:01.000]纸灯\n\n风停"));
+            QCOMPARE(edit->textCursor().blockNumber(),5);
+            QTest::keyClick(edit,Qt::Key_Z,Qt::ControlModifier);
+            QVERIFY(!edit->toPlainText().contains("[00:"));
+            auto cursor=edit->textCursor();
+            cursor.movePosition(QTextCursor::Start);
+            cursor.movePosition(QTextCursor::NextBlock,QTextCursor::MoveAnchor,3);
+            edit->setTextCursor(cursor);
+            auto point=[&](int ms){play.seek(ms);QTest::keyClick(edit,Qt::Key_F8);};
+            point(700);
+            const auto first=edit->toPlainText();
+            QVERIFY(first.contains("[00:01.000]<00:01.000>纸灯"));
+            point(600);
+            QCOMPARE(edit->toPlainText(),first);
+            point(1000);
+            QVERIFY(edit->toPlainText().contains("纸<00:01.300>灯"));
+            QTest::mouseClick(undo,Qt::LeftButton);
+            QCOMPARE(edit->toPlainText(),first);
+            point(1100);
+            point(1700);
+            QVERIFY(edit->toPlainText().contains("纸<00:01.400>灯<00:02.000>"));
+            QCOMPARE(edit->textCursor().blockNumber(),5);
+            edit->setPlainText("[offset:200]\n[00:01.000]<00:01.000>纸<00:01.400>灯<00:02.000>\n"
+                               "[00:01.00]纸做的灯\n[00:01.000]纸 灯\n\n[00:08.000]风停");
+            play.seek(2700);
+            QTest::keyClick(edit,Qt::Key_Return,Qt::ControlModifier);
+            QCOMPARE(edit->textCursor().blockNumber(),5);
+            QVERIFY(edit->toPlainText().contains("[00:03.000]<00:03.000>纸<00:03.400>灯<00:04.000>\n"
+                                                 "[00:03.000]纸做的灯\n[00:03.000]纸 灯"));
+            play.seek(0);
+            QTest::keyClick(edit,Qt::Key_F7);
+            QVERIFY(play.playing());
+            play.toggle();
+            QVERIFY(qAbs(play.position()-7700)<150);
+            QTest::qWait(240);
+            auto *list=dialog->findChild<QListWidget *>("editorPreview");
+            QVERIFY(list && list->count()==2);
+            QVERIFY(list->item(0)->text().contains("纸做的灯\n纸 灯"));
+            snapshot(*dialog,"editor-timing");
+            QTest::mouseClick(apply,Qt::LeftButton);
+            done=true;
+        });
+        click("edit");
+        QVERIFY(done);
+        const auto roundTrip=Document::parse(play.document().serialize(Format::EnhancedLrc));
+        QCOMPARE(roundTrip.lines.size(),2);
+        const auto &row=roundTrip.lines.first();
+        QCOMPARE(row.start,2800);
+        QCOMPARE(row.words.size(),2);
+        QCOMPARE(row.words.last().start,3200);
+        QCOMPARE(row.words.last().end,3800);
+        QCOMPARE(row.translation,QString("纸做的灯"));
+        QCOMPARE(row.phonetic,QString("纸 灯"));
     }
     void editorAndSettings()
     {

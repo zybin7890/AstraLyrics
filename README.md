@@ -27,6 +27,18 @@ Astra Lyrics 是独立客户端。Spotify 为 Spotify AB 的商标。软件包�
 
 <p><img src="docs/queue.png" width="54%" alt="播放队列示例"> <img src="docs/soloist.png" width="42%" alt="本机 Soloist 配置"></p>
 
+## 同时查歌曲、艺人和专辑
+
+连接 Spotify 后按 Ctrl+K 搜索。按 Ctrl+Tab 切换分类，Alt+1 至 Alt+5 分别打开全部、歌曲、艺人、专辑和歌词。下图使用本地示例展示宽屏与窄屏布局。
+
+<p><img src="docs/search.png" width="70%" alt="综合搜索示例"> <img src="docs/search-compact.png" width="25%" alt="窄窗口中的综合搜索"></p>
+
+## 自己给歌词打时间点
+
+按 Ctrl+E，把每行歌词写在单独一行。跟随播放器按 Ctrl+Enter 标记整行，也可从行首按 F8 逐字标记，行尾再按一次结束。按 F7 回到本行，Ctrl+Z 撤销。断开播放器时，F6 可以启动或暂停静音计时。
+
+<img src="docs/timing.png" width="640" alt="编辑器中的逐字时间和同步预览">
+
 ## 查看艺人和唱片
 
 点击艺人名，或在搜索框中选择“Spotify 艺人”，即可浏览专辑、单曲和 EP。按 Alt+← 返回原来的筛选和页码。在左侧打开“收藏的专辑”，按 F5 刷新。
@@ -46,7 +58,7 @@ Windows 11 x64 可选当前用户安装包或便携 ZIP。便携版请完整解�
 Debian 13 amd64 下载 DEB 后，在下载目录运行以下命令。
 
 ```sh
-sudo apt install ./astralyrics_1.3.0_amd64.deb
+sudo apt install ./astralyrics_1.4.0_amd64.deb
 ```
 
 ## 许可

@@ -1,6 +1,7 @@
 #pragma once
 #include "spotifyclient.h"
 #include <QJsonObject>
+#include <optional>
 
 namespace spotify_data {
 QString encoded(const QString &text);
@@ -9,6 +10,7 @@ QByteArray challenge(const QByteArray &verifier);
 QList<SpotifyItem> catalog(const QJsonObject &response);
 SpotifyPage catalogPage(const QJsonObject &response);
 QString searchPath(const QString &term,SpotifySearch type,int offset);
+std::optional<SpotifyOverview> searchOverview(const QJsonObject &response);
 QString artistAlbumsPath(const QString &uri,SpotifyReleases group,int offset);
 SpotifyItem artistProfile(const QJsonObject &item);
 QString spotifyLink(const QString &uri);

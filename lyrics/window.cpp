@@ -962,7 +962,7 @@ bool Window::eventFilter(QObject *object,QEvent *e)
     }
     if (e->type()==QEvent::KeyPress && !qobject_cast<QLineEdit *>(w) && !QApplication::activeModalWidget()) {
         if (view==View::Home && library->isAncestorOf(w) &&
-            (qobject_cast<QAbstractItemView *>(w) || qobject_cast<QComboBox *>(w) ||
+            (library->page()==Library::Page::Search || qobject_cast<QAbstractItemView *>(w) || qobject_cast<QComboBox *>(w) ||
              (qobject_cast<QAbstractButton *>(w) && static_cast<QAbstractButton *>(w)->autoExclusive()))) return false;
         const auto *k=static_cast<QKeyEvent *>(e);
         if (k->modifiers()==Qt::NoModifier) {

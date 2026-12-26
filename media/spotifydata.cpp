@@ -106,10 +106,43 @@ QList<SpotifyItem> catalog(const QJsonObject &response) {
     return catalogPage(response).items;
 }
 QString searchPath(const QString &term,SpotifySearch type,int offset) {
-    if (term.trimmed().isEmpty() || offset<0 || offset>990) return {};
+    const auto query=term.trimmed();
+    if (query.isEmpty() || (query.size()>250 && query.toUcs4().size()>250) || offset<0 || offset>990) return {};
+    if (type==SpotifySearch::All) {
+        if (offset) return {};
+        return QStringLiteral("/search?type=track,artist,album&best_match=true&limit=10&offset=0&q=")+encoded(query);
+    }
     const auto key=type==SpotifySearch::Artist?"artist":type==SpotifySearch::Album?"album":"track";
     return QStringLiteral("/search?type=%1&limit=10&offset=%2&q=").arg(key).arg(offset)
-           +encoded(term.trimmed().left(256));
+           +encoded(query);
+}
+std::optional<SpotifyOverview> searchOverview(const QJsonObject &response) {
+    // A combined search is a set of independently paginated results, not one
+    // flattened list. Never mix an artist into the playable tracks section.
+    SpotifyOverview result;
+    bool readable=false;
+    auto read=[&](const QString &type) {
+        const auto section=response.value(type+'s').toObject();
+        if (!section.value("items").isArray()) return SpotifyPage{};
+        readable=true;
+        auto page=catalogPage(section);
+        page.items.removeIf([&](const SpotifyItem &entry){
+            return entry.title.trimmed().isEmpty() || !validUri(entry.uri,type);
+        });
+        if (page.nextOffset>990) page.nextOffset=-1;
+        return page;
+    };
+    result.tracks=read("track");
+    result.artists=read("artist");
+    result.albums=read("album");
+    const auto matches=response.value("best_match").toObject().value("items").toArray();
+    if (!matches.isEmpty()) {
+        auto item=parseItem(matches.first().toObject());
+        if (!item.title.trimmed().isEmpty() && (validUri(item.uri,"artist") ||
+            validUri(item.uri,"track") || validUri(item.uri,"album"))) result.best=std::move(item);
+    }
+    if (!readable && result.best.uri.isEmpty()) return std::nullopt;
+    return result;
 }
 QString artistAlbumsPath(const QString &uri,SpotifyReleases group,int offset) {
     if (!validUri(uri,"artist") || offset<0) return {};

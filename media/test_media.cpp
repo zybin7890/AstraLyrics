@@ -110,6 +110,34 @@ private slots:
         QCOMPARE(searchPath("  潮 +& ",SpotifySearch::Album,20),QString("/search?type=album&limit=10&offset=20&q=%E6%BD%AE%20%2B%26"));
         QVERIFY(searchPath("A",SpotifySearch::Track,990).contains("type=track"));
         QVERIFY(searchPath("A",SpotifySearch::Album,1000).isEmpty());
+        QCOMPARE(searchPath("  潮 +& ",SpotifySearch::All,0),
+                 "/search?type=track,artist,album&best_match=true&limit=10&offset=0&q=%E6%BD%AE%20%2B%26");
+        QVERIFY(searchPath("A",SpotifySearch::All,10).isEmpty());
+        QVERIFY(searchPath(QString(251,'x'),SpotifySearch::Track,0).isEmpty());
+        QVERIFY(!searchPath(QString(249,'x')+QStringLiteral("🌙"),SpotifySearch::All,0).isEmpty());
+        const QJsonObject person{{"name","北 岬"},{"uri","spotify:artist:"+id}};
+        const auto mixed=searchOverview({
+            {"best_match",QJsonObject{{"items",QJsonArray{person}}}},
+            {"tracks",QJsonObject{{"items",QJsonArray{QJsonValue::Null,item,person}},
+                                 {"next","page2"},{"limit",10},{"total",21}}},
+            {"artists",QJsonObject{{"items",QJsonArray{person}}}},
+            {"albums",QJsonObject{{"items",QJsonArray{record}},{"total",1}}}
+        });
+        QVERIFY(mixed && !mixed->empty());
+        QCOMPARE(mixed->best.title,"北 岬");
+        QCOMPARE(mixed->tracks.items.size(),1);
+        QCOMPARE(mixed->tracks.items.first().albumUri,album);
+        QCOMPARE(mixed->tracks.nextOffset,10);
+        QCOMPARE(mixed->tracks.total,21);
+        QCOMPARE(mixed->albums.items.first().uri,album);
+        QCOMPARE(mixed->albums.nextOffset,-1);
+        QCOMPARE(mixed->artists.items.first().title,"北 岬");
+        QVERIFY(!searchOverview({}));
+        const auto none=searchOverview({{"tracks",QJsonObject{{"items",QJsonArray{}}}}});
+        QVERIFY(none && none->empty());
+        const auto partial=searchOverview({{"best_match",QJsonObject{{"items",QJsonArray{talk}}}},
+                                           {"albums",QJsonObject{{"items",QJsonArray{record}}}}});
+        QVERIFY(partial && partial->best.uri.isEmpty() && partial->albums.items.size()==1);
         SpotifyClient client;
         QSignalSpy rejected(&client,&SpotifyClient::pageFailed), added(&client,&SpotifyClient::enqueued);
         QSignalSpy failed(&client,&SpotifyClient::errorOccurred);

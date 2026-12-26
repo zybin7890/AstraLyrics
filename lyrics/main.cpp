@@ -2,6 +2,7 @@
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QStandardPaths>
 #include <QThreadPool>
@@ -34,6 +35,10 @@ int main(int argc, char **argv)
         encoded.append(original.at(i).toLocal8Bit());
         qtArgs.append(encoded.last().data());
     }
+    // Select the app's existing style before Qt creates a Windows style plugin.
+    char style[]="-style=Fusion";
+    qtArgs.insert(1,style);
+    ++count;
     qtArgs.append(nullptr);
     QApplication app(count,qtArgs.data());
 #else
@@ -41,12 +46,23 @@ int main(int argc, char **argv)
 #endif
     QCoreApplication::setOrganizationName("AstraSuite");
     QCoreApplication::setApplicationName("AstraLyrics");
-    QCoreApplication::setApplicationVersion("1.3.0");
+    QCoreApplication::setApplicationVersion("1.4.0");
     QApplication::setApplicationDisplayName("Astra Lyrics");
     QThreadPool::globalInstance()->start([] { Lyrics::Playback::sampleCover(); });
     QApplication::setWindowIcon(QIcon(":/astra/app.png"));
+    const auto translations=QCoreApplication::applicationDirPath()+"/translations";
+    // The memory overload borrows its input. Keep the mapping alive past the translator.
+    QFile catalog(translations+"/qtbase_zh_CN.qm");
     QTranslator system;
-    if (system.load("qtbase_zh_CN",QCoreApplication::applicationDirPath()+"/translations")) app.installTranslator(&system);
+    bool loaded=false;
+#ifdef Q_OS_WIN
+    if (catalog.open(QIODevice::ReadOnly)) {
+        const qint64 bytes=catalog.size();
+        if (bytes>0 && bytes<=INT_MAX)
+            if (auto *data=catalog.map(0,bytes)) loaded=system.load(data,int(bytes),translations);
+    }
+#endif
+    if (loaded || system.load("qtbase_zh_CN",translations)) app.installTranslator(&system);
     Lyrics::applyPalette();
     QCommandLineParser cli;
     cli.setApplicationDescription(QStringLiteral("Astra Lyrics · Spotify 歌词伴侣"));
@@ -63,6 +79,7 @@ int main(int argc, char **argv)
     // matching wide strings, keeping everything after -- literal for the CLI.
     QStringList arguments;
     for (int i=0,j=0;i<count;++i) {
+        if (qtArgs.at(i)==style) continue;
         while (j<encoded.size() && encoded.at(j).constData()!=qtArgs.at(i)) ++j;
         if (j>=encoded.size()) return 1;
         arguments.append(original.at(j++));

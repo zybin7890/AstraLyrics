@@ -22,7 +22,7 @@ Soloist 是活动设备时，播放、跳转、音量、随机、循环和队列
 
 ## 浏览艺人和收藏的专辑
 
-- 在“搜索”中选择“Spotify 艺人”，输入名字并按回车。双击艺人或选中后按回车，按专辑、单曲和 EP、合辑或参与作品筛选[唱片](https://developer.spotify.com/personal/documentation/web-api/reference/get-an-artists-albums)。方向键在封面之间移动，Alt+← 回到原来的筛选和页码。
+- 在“搜索”中选择“艺人”，输入名字并按回车。双击艺人或选中后按回车，按专辑、单曲和 EP、合辑或参与作品筛选[唱片](https://developer.spotify.com/personal/documentation/web-api/reference/get-an-artists-albums)。方向键在封面之间移动，Alt+← 回到原来的筛选和页码。
 - 也可以点击歌曲下方的艺人名。多位艺人合作时，先选一位。播放栏只有艺人名时会转到艺人搜索，避免把同名艺人混在一起。右键菜单可以在 Spotify 中打开相应页面。
 - 在艺人页或专辑搜索结果中选中封面，点“收藏专辑”。也可以打开专辑详情，或右键点击一首歌，直接收藏它所属的专辑。点“已收藏”即可移除。窄窗口中，加号表示收藏，对勾表示已收藏。只有 Spotify 确认成功后才会更新状态。
 - 从音乐库或主菜单打开“收藏的专辑”，按 F5 刷新。[查看已收藏的专辑](https://developer.spotify.com/personal/documentation/web-api/reference/get-users-saved-albums)、[查询状态](https://developer.spotify.com/personal/documentation/web-api/reference/check-library-contains)、[添加](https://developer.spotify.com/personal/documentation/web-api/reference/save-library-items)和[移除](https://developer.spotify.com/personal/documentation/web-api/reference/remove-library-items)与歌曲点赞共用已有的 `user-library-read` 和 `user-library-modify` 权限。
@@ -33,9 +33,12 @@ Soloist 是活动设备时，播放、跳转、音量、随机、循环和队列
 
 检索词只在本机匹配。应用先显示已加载的结果，再按页读取 Spotify 允许访问的[歌单内容](https://developer.spotify.com/personal/documentation/web-api/reference/get-playlists-items)。读取中断时会保留现有结果，点“重试”可以继续。清除筛选会停止后续读取。若歌单有更新，可按 F5 重新读取。
 
-## 搜索专辑和安排播放
+## 搜索音乐和安排播放
 
-- 在搜索框旁选择“Spotify 专辑”，按专辑名或艺人查找。也可以选中一首歌，点“查看专辑”。按 Alt+← 返回上一个列表时会保留原来的位置。
+- 按 Ctrl+K，输入歌曲、艺人或专辑名，按回车搜索。“全部”会一起显示歌曲、艺人和专辑。Spotify 返回[最佳匹配](https://developer.spotify.com/personal/documentation/web-api/reference/search)时，它会出现在最前面。
+- 点击歌曲播放，点击歌曲下方的艺人名查看作品。点“查看全部”可进入相应分类和翻页。用 Ctrl+Tab 切换分类，或按 Alt+1 至 Alt+5 依次选择全部、歌曲、艺人、专辑、歌词。小窗口会将分类收进搜索框旁的菜单。
+- 在输入框按 ↓ 浏览结果，用方向键移动，回车打开，Shift+F10 查看更多操作。Alt+← 返回上一个列表时会保留原来的位置。按 F5 重新搜索。
+- 选择“专辑”可按专辑名或艺人查找，也可以选中一首歌，点“查看专辑”。歌词搜索独立于 Spotify，选择“歌词”后按回车才会把搜索词交给所选歌词来源。
 - 使用 Web API 控制播放时，进入歌单或专辑，点“全部播放”从头开始。双击其中一首会从所选位置开始，后续曲目由 Spotify 按当前的播放模式安排。
 - 点底部的“播放队列”或按 Ctrl+J 查看接下来播放的歌曲和播客。选中歌曲后点“加入队列”，也可在列表里按 Ctrl+Enter。切歌时会更新可见的队列，按 F5 可以手动刷新。
 
@@ -51,6 +54,15 @@ Soloist 是活动设备时，播放、跳转、音量、随机、循环和队列
 - 手动搜索支持 `歌名 / 艺人`，提交时才发送输入内容。双击结果即可先预览歌词，再决定是否应用。搜索服务可用性和内容覆盖取决于各提供方。
 - 导入支持 LRC、增强 LRC、LYS、Lyricify Lines、明文 YRC 与 QRC、TTML、SRT、WebVTT 及 TXT。逐字、对唱、背景人声、翻译和注音依赖文件中提供的标记。纯文本支持浏览与编辑。
 - 按 `[` 或 `]` 分别延后、提前 100 毫秒。调整会按曲目保存。导出可选增强或标准 LRC、LYS、SRT 与纯文本，带时间的导出会计入当前校正值。可在曲目管理里另存原文，也可选中歌词导出分享图片。
+
+## 为歌词标时间
+
+按 Ctrl+E 进入编辑器。可以直接输入每行一句的文本，也可以接着编辑已有 LRC。没有外部播放时，F6 可以启动或暂停无声计时。
+
+- 按 Ctrl+Enter 标记整行，光标会跳到下一行。
+- 从行首按 F8 逐字打点。最后一个字唱完再按一次 F8，记下结束时间并进入下一行。
+- 按 F7 从当前行回放，打错点按 Ctrl+Z 撤销。编辑器显示当前时间校正的预览。
+- 未标完的稿件可以另存原文。全部标完后应用，导出增强 LRC 可保留逐字时间。
 
 ## 常用操作
 

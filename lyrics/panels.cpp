@@ -75,7 +75,7 @@ void Window::showProfile()
     menu.addAction(actionIcon("headphones"),service->connected()?QStringLiteral("Spotify 账户与连接"):QStringLiteral("连接 Spotify"),this,[this]{play.connection().showSpotifySettings(this);});
     menu.addAction(actionIcon("settings"),QStringLiteral("设置"),this,[this]{showPreferences();});
     menu.addAction(actionIcon("info"),QStringLiteral("关于 Astra Lyrics"),this,[this]{
-        QMessageBox::about(this,"Astra Lyrics",QStringLiteral("Astra Lyrics 1.3.0\n独立的 Spotify 歌词伴侣\n\n本机媒体会话、Spotify Connect、Soloist、逐字歌词、桌面歌词与灵动词岛。音频由所连接的播放器播放。"));
+        QMessageBox::about(this,"Astra Lyrics",QStringLiteral("Astra Lyrics 1.4.0\n独立的 Spotify 歌词伴侣\n\n本机媒体会话、Spotify Connect、Soloist、逐字歌词、桌面歌词与灵动词岛。音频由所连接的播放器播放。"));
     });
     menu.exec(account->mapToGlobal(QPoint(0,account->height())));
 }

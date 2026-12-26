@@ -4,7 +4,7 @@
 #include <QList>
 #include <memory>
 
-enum class SpotifySearch { Track, Album, Artist };
+enum class SpotifySearch { Track, Album, Artist, All };
 enum class SpotifyReleases { All, Albums, Singles, Compilations, Features };
 
 struct SpotifyItem {
@@ -21,6 +21,13 @@ struct SpotifyPage {
     QList<SpotifyItem> items;
     int nextOffset = -1, total = -1;
     SpotifyItem current; // Populated only for the playback queue.
+};
+struct SpotifyOverview {
+    SpotifyItem best;
+    SpotifyPage tracks, artists, albums;
+    bool empty() const {
+        return best.uri.isEmpty() && tracks.items.isEmpty() && artists.items.isEmpty() && albums.items.isEmpty();
+    }
 };
 struct SpotifyDevice {
     QString id, name, type;
@@ -69,6 +76,7 @@ signals:
     void soloistChanged(bool active);
     void queueChanged();
     void pageReady(const SpotifyPage &page);
+    void overviewReady(const SpotifyOverview &overview);
     void artistReady(const SpotifyItem &artist);
     void pageFailed(const QString &message);
     void enqueued(const QString &uri);
