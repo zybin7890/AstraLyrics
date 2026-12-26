@@ -10,6 +10,14 @@
 
 音乐由 Spotify 客户端或已连接的设备播放。Astra Lyrics 不提供音频下载或本地音频解码。沉浸模式中的“Apple Music 歌词”是界面样式名称。
 
+## 创建歌单和添加歌曲
+
+连接 Spotify 后，在“歌单”页点“新建歌单”。默认仅你和受邀者可见，选择“公开”后，其他人可以通过链接查看。也可右键点歌曲，选择“添加到歌单”，筛选已加载的歌单或直接新建。在曲目列表中按 `Ctrl+Shift+P` 打开选择窗口，按 `Ctrl+Enter` 确认。
+
+普通登录不申请歌单写入权限。确认创建或添加时，按所选歌单的[公开或私密状态](https://developer.spotify.com/personal/documentation/web-api/concepts/playlists)请求相应权限。请在浏览器中使用同一个 Spotify 账户。写入令牌仅在本次运行中使用，到期后需要再次授权。添加前会检查已有曲目，查到相同地址会跳过。若歌单已创建但曲目添加失败，点“重试添加”即可继续。
+
+Spotify [个人版](https://developer.spotify.com/personal/documentation/web-api/concepts/access-tiers)供个人非商业项目使用。应用所有者需要 Premium，可在开发者面板中另加最多五位用户。[请求额度](https://developer.spotify.com/personal/documentation/web-api/concepts/rate-limits-personal)按开发者账户共享，遇到限流请按提示稍后再试。
+
 ## 可选的本机 Soloist
 
 想让 Spotify 在本机运行而不打开完整播放器界面，可以使用 [Spotify Soloist](https://developer.spotify.com/personal/documentation/soloist)。此功能默认关闭，安装包不包含 Soloist。使用自己的官方程序和个人授权，Web API 的 Client ID 与 Soloist 密钥分开管理。

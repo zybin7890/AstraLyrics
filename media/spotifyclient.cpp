@@ -1,4 +1,5 @@
 #include "spotifyclient.h"
+#include "playlistwriter.h"
 #include "spotifycache.h"
 #include "soloist.h"
 #include <QSet>
@@ -34,6 +35,7 @@
 #include <QVBoxLayout>
 #include <functional>
 #include <algorithm>
+#include <utility>
 #ifdef Q_OS_WIN
 #include <windows.h>
 #include <dwmapi.h>
@@ -85,6 +87,10 @@ struct SpotifyClient::Impl {
     QPointer<QLabel> hint,idProblem;
     QPointer<QPushButton> login,logout;
     QPointer<QLineEdit> idField;
+    struct Grant {QByteArray token; qint64 until=0;};
+    struct Consent {QString scope,account; PlaylistWriter::Approval finish;};
+    QHash<QString,Grant> grants;
+    std::shared_ptr<Consent> consent;
 
     explicit Impl(SpotifyClient &owner):q(owner) {
         QObject::connect(&solo,&Soloist::activeChanged,&q,[this](bool on){
@@ -132,8 +138,7 @@ struct SpotifyClient::Impl {
         volumeDelay.setSingleShot(true);
         QObject::connect(&listener,&QTcpServer::newConnection,&q,[this] { accept(); });
         QObject::connect(&loginTimeout,&QTimer::timeout,&q,[this]{
-            cancelLogin();
-            inform("Spotify 授权已超时，请重新连接。");
+            loginError("Spotify 授权已超时，请重试。");
         });
         QObject::connect(&expiry,&QTimer::timeout,&q,[this]{renew();});
         QObject::connect(&poll,&QTimer::timeout,&q,[this]{update();});
@@ -173,9 +178,16 @@ struct SpotifyClient::Impl {
         state.clear();verifier.clear();proposed.clear();
         refreshUi();
     }
+    void loginError(const QString &message) {
+        cancelLogin();
+        if (auto pending=std::exchange(consent,{})) pending->finish(message);
+        else inform(message);
+    }
     void disconnect() {
         ++generation; ++authGeneration;
         busy=false; exchanging=false;
+        grants.clear();
+        if (consent) loginError("已断开 Spotify 连接。");
         cancelLogin();
         token.clear();refresh.clear();
         expiry.stop();poll.stop();pollSoon.stop();volumeDelay.stop();
@@ -197,6 +209,7 @@ struct SpotifyClient::Impl {
     void startLogin(QString id) {
         const QRegularExpression match("^[a-zA-Z0-9]{32}$");
         if (!match.match(id).hasMatch()) {
+            if (consent) {loginError("请重新连接 Spotify。");return;}
             idProblem->show();
             idField->setFocus(Qt::OtherFocusReason);
             idField->selectAll();
@@ -204,19 +217,19 @@ struct SpotifyClient::Impl {
         }
         cancelLogin();
         if (!listener.listen(QHostAddress::LocalHost,43821) && !listener.listen(QHostAddress::LocalHost,0)) {
-            inform("无法启动本机授权回调，请稍后重试。"); return;
+            loginError("无法启动本机授权回调，请稍后重试。"); return;
         }
         redirect=QStringLiteral("http://127.0.0.1:%1/callback").arg(listener.serverPort());
         state=randomUrlToken();verifier=randomUrlToken();proposed=id;
         const QByteArray params=form({{"response_type","code"},{"client_id",id},{"redirect_uri",redirect},
             {"code_challenge_method","S256"},{"code_challenge",QString::fromLatin1(challenge(verifier))},
             {"state",QString::fromLatin1(state)},
-            {"scope","user-read-playback-state user-modify-playback-state user-read-recently-played playlist-read-private playlist-read-collaborative user-library-read user-library-modify"}});
+            {"scope",consent ? consent->scope : QStringLiteral("user-read-playback-state user-modify-playback-state user-read-recently-played playlist-read-private playlist-read-collaborative user-library-read user-library-modify")}});
         loginTimeout.start(180000);
         refreshUi();
         if (hint) hint->setText("请在浏览器中完成 Spotify 授权。");
         if (!QDesktopServices::openUrl(QUrl::fromEncoded("https://accounts.spotify.com/authorize?"+params))) {
-            cancelLogin(); inform("无法打开系统浏览器。");
+            loginError("无法打开系统浏览器。");
         }
     }
     void accept() {
@@ -243,9 +256,11 @@ struct SpotifyClient::Impl {
                 const auto nextId=proposed;
                 const auto proof=verifier;
                 cancelLogin();
-                if (code.isEmpty()) {inform("未获得授权。"); return;}
-                exchange(form({{"grant_type","authorization_code"},{"client_id",nextId},{"code",code},
-                               {"redirect_uri",redirect},{"code_verifier",QString::fromLatin1(proof)}}),nextId,true);
+                if (code.isEmpty()) {loginError("未获得授权。"); return;}
+                const auto body=form({{"grant_type","authorization_code"},{"client_id",nextId},{"code",code},
+                                      {"redirect_uri",redirect},{"code_verifier",QString::fromLatin1(proof)}});
+                if (consent) exchangeGrant(body);
+                else exchange(body,nextId,true);
             };
             QObject::connect(socket,&QTcpSocket::readyRead,socket,handle);
             if (socket->bytesAvailable()) handle();
@@ -295,7 +310,8 @@ struct SpotifyClient::Impl {
             if (active) {poll.start();update();}
         });
     }
-    void api(QByteArray verb,QString path,QByteArray body,Result done,bool quiet=false,Failure failed={}) {
+    void api(QByteArray verb,QString path,QByteArray body,Result done,bool quiet=false,Failure failed={},
+             const QByteArray &grant={},std::function<void()> uncertain={}) {
         auto report=[this,quiet,failed](const QString &message){
             if (failed) failed(message);
             else if (!quiet) inform(message);
@@ -307,7 +323,7 @@ struct SpotifyClient::Impl {
         }
         const int serial=generation;
         auto r=request(QUrl::fromEncoded(QByteArray(service)+path.toUtf8()));
-        r.setRawHeader("Authorization","Bearer "+token);
+        r.setRawHeader("Authorization","Bearer "+(grant.isEmpty()?token:grant));
         if (!body.isEmpty()) r.setHeader(QNetworkRequest::ContentTypeHeader,"application/json");
         auto *reply=verb=="GET" ? net.get(r) : net.sendCustomRequest(r,verb,body);
         QObject::connect(reply,&QNetworkReply::finished,&q,[=,this]{
@@ -316,6 +332,16 @@ struct SpotifyClient::Impl {
             if (quiet) busy=false;
             if (quiet && solo.active()) return;
             const int status=reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            if (uncertain && (!status || status>=500 || (status>=200 && status<300 && reply->error()!=QNetworkReply::NoError))) {
+                uncertain();
+                return;
+            }
+            if (status==401 && !grant.isEmpty()) {
+                for (auto it=grants.begin();it!=grants.end();)
+                    if (it->token==grant) it=grants.erase(it); else ++it;
+                report("歌单授权已失效，请再次授权。");
+                return;
+            }
             if (status==401 && !refresh.isEmpty()) {
                 renew();
                 report("Spotify 正在更新授权，稍后可重试。");
@@ -345,6 +371,68 @@ struct SpotifyClient::Impl {
                 done(doc.isArray()?QJsonObject{{"items",doc.array()}}:doc.object());
             }
         });
+    }
+
+    // A playlist write never replaces the browsing token or its refresh
+    // credential. Keep each requested scope only in memory until it expires.
+    QByteArray writeToken(const QString &scope) const {
+        const auto grant=grants.value(scope);
+        return linked() && grant.until>QDateTime::currentMSecsSinceEpoch() ? grant.token : QByteArray();
+    }
+    void exchangeGrant(const QByteArray &body) {
+        auto r=request(QUrl("https://accounts.spotify.com/api/token"));
+        r.setHeader(QNetworkRequest::ContentTypeHeader,"application/x-www-form-urlencoded");
+        auto *reply=net.post(r,body);
+        QObject::connect(reply,&QNetworkReply::finished,&q,[this,reply,pending=consent]{
+            reply->deleteLater();
+            if (pending!=consent) return;
+            const auto json=QJsonDocument::fromJson(reply->readAll()).object();
+            const auto grant=json.value("access_token").toString().toLatin1();
+            const auto seconds=json.value("expires_in").toInt();
+            if (reply->error()!=QNetworkReply::NoError || grant.isEmpty() || seconds<=30 ||
+                !json.value("scope").toString().split(' ').contains(pending->scope)) {
+                loginError("未获得所需的歌单权限，请重试。");
+                return;
+            }
+            const auto until=QDateTime::currentMSecsSinceEpoch()+(seconds-30)*1000LL;
+            api("GET","/me",{},[this,pending,grant,until](const QJsonObject &data){
+                if (pending!=consent) return;
+                if (data.value("account_id").toString()!=pending->account) {
+                    loginError("授权账户与当前 Spotify 账户不符，未写入歌单。");
+                    return;
+                }
+                grants.insert(pending->scope,{grant,until});
+                consent.reset();
+                pending->finish({});
+            },false,[this,pending](const QString &message){
+                if (pending==consent) loginError(message);
+            },grant);
+        });
+    }
+    PlaylistWriter *writer(QObject *owner) {
+        PlaylistWriter::Backend backend;
+        backend.granted=[this](const QString &scope){return !writeToken(scope).isEmpty();};
+        backend.authorize=[this,owner](const QString &scope,const QString &account,PlaylistWriter::Approval finish){
+            if (!linked() || account.isEmpty()) {finish("请先连接 Spotify。");return;}
+            if (consent || listener.isListening() || exchanging || dialog) {finish("Spotify 正在更新授权，请稍后重试。");return;}
+            consent=std::make_shared<Consent>(scope,account,std::move(finish));
+            QObject::connect(owner,&QObject::destroyed,&q,[this,weak=std::weak_ptr(consent)]{
+                if (consent && weak.lock()==consent) {
+                    consent.reset();
+                    cancelLogin();
+                }
+            });
+            startLogin(clientId);
+        };
+        backend.request=[this](const QString &path,const QJsonObject &body,const QString &scope,PlaylistWriter::Reply done){
+            const auto grant=writeToken(scope);
+            if (!body.isEmpty() && grant.isEmpty()) {done({},"歌单授权已失效，请再次授权。",false);return;}
+            const auto bytes=body.isEmpty()?QByteArray():QJsonDocument(body).toJson(QJsonDocument::Compact);
+            api(bytes.isEmpty()?"GET":"POST",path,bytes,[done](const QJsonObject &data){done(data,{},false);},
+                false,[done](const QString &error){done({},error,false);},grant,
+                bytes.isEmpty()?std::function<void()>{}:[done]{done({},{},true);});
+        };
+        return new PlaylistWriter(std::move(backend),owner);
     }
 
     void home(bool refreshNow) {
@@ -425,6 +513,7 @@ struct SpotifyClient::Impl {
             [this](const auto &){pollSoon.start(260);});
     }
     void show(QWidget *parent) {
+        if (consent) {inform("请先完成歌单授权。");return;}
         if (dialog) { dialog->raise();dialog->activateWindow();return; }
         restore();
         QDialog panel(parent);
@@ -637,6 +726,7 @@ void SpotifyClient::artistProfile(const QString &uri){
 }
 void SpotifyClient::likedTracks(int offset){d->list("/me/tracks"+page(offset));}
 void SpotifyClient::playlists(int offset){d->list("/me/playlists"+page(offset));}
+PlaylistWriter *SpotifyClient::playlistWriter(QObject *parent){return d->writer(parent);}
 void SpotifyClient::playlistTracks(const QString &uri,int offset){
     if(!validUri(uri,"playlist")){cancelList();emit pageFailed("无效的歌单地址");return;}
     d->list("/playlists/"+uri.section(':',2)+"/items"+page(offset));

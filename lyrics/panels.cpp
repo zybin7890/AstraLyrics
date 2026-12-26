@@ -84,6 +84,10 @@ void Window::showMenu(QPoint at,int selected,bool context)
 {
     QMenu menu(this);
     const bool canCopy=selected>=0 && selected<play.document().lines.size();
+    if (!currentUri.isEmpty()) {
+        const SpotifyItem song{play.title(),play.artist(),{},currentUri};
+        menu.addAction(actionIcon("folder-plus"),QStringLiteral("添加当前歌曲到歌单"),this,[this,song]{library->editPlaylist(song);});
+    }
     if (context) {
         menu.addAction(actionIcon("pencil-line"),QStringLiteral("打开曲目管理\tCtrl+E"),this,[this,selected]{showEditor(selected);});
         menu.addAction(actionIcon("info"),QStringLiteral("歌曲信息"),this,&Window::showTrackInfo);

@@ -6,6 +6,7 @@
 
 enum class SpotifySearch { Track, Album, Artist, All };
 enum class SpotifyReleases { All, Albums, Singles, Compilations, Features };
+class PlaylistWriter;
 
 struct SpotifyItem {
     QString title, artist, album, uri, imageUrl;
@@ -55,6 +56,7 @@ public:
     void savedAlbums(int offset=0);
     void likedTracks(int offset = 0);
     void playlists(int offset = 0);
+    PlaylistWriter *playlistWriter(QObject *parent);
     void playlistTracks(const QString &uri, int offset = 0);
     void albumTracks(const QString &uri, int offset = 0);
     void queue();

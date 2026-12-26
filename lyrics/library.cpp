@@ -1,4 +1,5 @@
 #include "library.h"
+#include "playlistdialog.h"
 #include "searchview.h"
 #include <spotifydata.h>
 #include <QApplication>
@@ -1182,6 +1183,7 @@ void Library::updateHeader()
     int room=width()-margins.left()-margins.right()-(image?artSize+13:0);
     if (!external->isHidden()) room-=external->width()+13;
     if (!playAll->isHidden()) room-=playAll->width()+13;
+    if (newPlaylist && !newPlaylist->isHidden()) room-=newPlaylist->width()+13;
     if (saveCollection && !saveCollection->isHidden()) room-=saveCollection->width()+13;
     if (!reloadList->isHidden()) room-=reloadList->width()+13;
     heading->setText(heading->fontMetrics().elidedText(title,Qt::ElideRight,qMax(40,room)));
@@ -1195,6 +1197,7 @@ void Library::refreshSelection()
     const bool lyrics=active==Page::Search && scope->currentIndex()==LyricSearch;
     const int i=results->currentRow();
     const auto song=listing.items.value(i);
+    updatePlaylistActions(song);
     const bool track=song.uri.startsWith("spotify:track:");
     const bool episode=song.uri.startsWith("spotify:episode:");
     const bool artist=song.uri.startsWith("spotify:artist:");
@@ -1638,6 +1641,80 @@ void Library::removePin(int i)
     prefs.setValue("spotify/pinLabels",names);
     emit pinsChanged();
 }
+void Library::updatePlaylistActions(const SpotifyItem &song)
+{
+    const bool create=linked && active==Page::Playlists;
+    const bool add=linked && (spotify_data::validUri(song.uri,"track") || spotify_data::validUri(song.uri,"episode"));
+    if (!newPlaylist && (create || add)) {
+        auto make=[this](const QString &id,const QString &caption,const QString &glyph){
+            auto *button=new QPushButton(actionIcon(glyph),caption,browser);
+            button->setObjectName(id);
+            button->setAccessibleName(caption);
+            button->setToolTip(caption);
+            button->setCursor(Qt::PointingHandCursor);
+            button->setFixedHeight(38);
+            return button;
+        };
+        newPlaylist=make("playlistNew","新建歌单","plus");
+        newPlaylist->setStyleSheet(playAll->styleSheet());
+        newPlaylist->setFixedWidth(108);
+        collectionActions->insertWidget(collectionActions->indexOf(reloadList),newPlaylist);
+        addPlaylist=make("playlistAdd","添加到歌单","folder-plus");
+        addPlaylist->setStyleSheet(addToQueue->styleSheet());
+        addPlaylist->setToolTip("添加到歌单    Ctrl+Shift+P");
+        resultActions->insertWidget(resultActions->indexOf(openResult),addPlaylist);
+        connect(newPlaylist,&QPushButton::clicked,this,[this]{editPlaylist();});
+        connect(addPlaylist,&QPushButton::clicked,this,[this]{editPlaylist(listing.items.value(results->currentRow()));});
+        auto *key=new QShortcut(QKeySequence("Ctrl+Shift+P"),results);
+        key->setContext(Qt::WidgetWithChildrenShortcut);
+        connect(key,&QShortcut::activated,this,[this]{if (addPlaylist->isVisible()) addPlaylist->click();});
+    }
+    if (!newPlaylist) return;
+    newPlaylist->setVisible(create);
+    addPlaylist->setVisible(add);
+    const bool icon=width()<930;
+    addPlaylist->setFixedWidth(icon?37:115);
+    addPlaylist->setText(icon?QString():addPlaylist->accessibleName());
+    resultActions->setSpacing(add && width()<530 ? 4 : -1);
+}
+void Library::editPlaylist(const SpotifyItem &item)
+{
+    if (!linked) {play.connection().showSpotifySettings(this);return;}
+    PlaylistDialog panel(window());
+    auto *writer=service->playlistWriter(&panel);
+    panel.setup(*writer,item);
+    connect(service,&SpotifyClient::connectionChanged,&panel,[&panel](bool connected){
+        if (!connected) panel.done(QDialog::Rejected);
+    });
+    bool changed=false;
+    connect(writer,&PlaylistWriter::written,&panel,[this,&changed](const SpotifyItem &target,bool created){
+        changed=true;
+        if (created) {
+            auto updated=collectionItems;
+            updated.prepend(target);
+            displayShelf(false,updated.mid(0,20));
+        }
+        for (auto &location:history) {
+            if (created && location.page==Page::Playlists) location.pending=true;
+            if (location.page==Page::Playlist && location.collection.uri==target.uri) {
+                location.pending=true;
+                location.playlist.pages.clear();
+            }
+        }
+    });
+    const auto result=panel.exec();
+    if (!linked) return;
+    const auto target=writer->destination().playlist;
+    const bool same=active==Page::Playlist && collection.uri==target.uri;
+    if (changed && active==Page::Playlists) {
+        offset=0;
+        if (result==QDialog::Accepted) listing={};
+        else query(true);
+    }
+    if (same && changed) reloadList->click();
+    else if (result==QDialog::Accepted && !target.uri.isEmpty()) playItem(target);
+}
+
 void Library::viewMenu(const QPoint &pt)
 {
     int index=results->row(results->itemAt(pt));
@@ -1663,6 +1740,8 @@ void Library::itemActions(const SpotifyItem &item,const QPoint &where)
             menu.addAction(actionIcon("play"),QStringLiteral("播放"),this,[this,item]{playItem(item);})->setEnabled(item.playable);
         if (track || (episode && !service->soloistActive()))
             menu.addAction(actionIcon("list-plus"),QStringLiteral("加入播放队列"),this,[this,item]{enqueue(item);})->setEnabled(item.playable);
+        if (linked && (track || episode))
+            menu.addAction(actionIcon("folder-plus"),QStringLiteral("添加到歌单"),this,[this,item]{editPlaylist(item);})->setObjectName("menuAddPlaylist");
         if (linked && !item.albumUri.isEmpty() && active!=Page::Album)
             menu.addAction(actionIcon("disc-3"),QStringLiteral("查看专辑"),this,[this,item]{openAlbum(item);});
     }

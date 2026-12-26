@@ -32,6 +32,7 @@ public:
     bool clearPlaylistSearch();
     void refresh();
     void searchSpotify(const QString &term);
+    void editPlaylist(const SpotifyItem &item={});
     void openArtists(const QList<SpotifyArtist> &artists,const QString &fallback,const QPoint &where);
     void openPinned(int index);
     void removePin(int index);
@@ -140,6 +141,8 @@ private:
     QHash<QString,AlbumState> albumStates;
     QHash<QString,SpotifyItem> pendingAlbums;
     QPushButton *saveCollection=nullptr, *saveSelection=nullptr;
+    QPushButton *newPlaylist=nullptr, *addPlaylist=nullptr;
+    void updatePlaylistActions(const SpotifyItem &song);
     struct AlbumAction { QString icon, label, hint; bool enabled; };
     AlbumAction albumAction(const QString &uri) const;
     void updateAlbumButtons();

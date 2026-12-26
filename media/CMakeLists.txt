@@ -1,6 +1,6 @@
 add_library(AstraMedia STATIC mediafollow.cpp mediafollow.h mediabackend.h clock.c
     spotifyclient.cpp spotifyclient.h spotifydata.cpp spotifydata.h spotifycache.cpp spotifycache.h tokenstore.cpp
-    soloist.cpp soloist.h soloistpanel.cpp
+    playlistwriter.cpp playlistwriter.h soloist.cpp soloist.h soloistpanel.cpp
     lyricslookup.cpp lyricslookup.h chineselyrics.cpp chineselyrics.h)
 target_link_libraries(AstraMedia PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::Widgets PRIVATE Qt6::Concurrent)
 target_include_directories(AstraMedia PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
