@@ -3,6 +3,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPainter>
+#include <QPaintEvent>
 #include <QPushButton>
 #include <QSet>
 
@@ -255,7 +256,7 @@ void Window::layoutUi()
     update();
 }
 
-void Window::paintEvent(QPaintEvent *)
+void Window::paintEvent(QPaintEvent *event)
 {
     if (startPending) {
         startPending=false;
@@ -335,13 +336,32 @@ void Window::paintEvent(QPaintEvent *)
         p.fillRect(footer,QColor("#050505"));
     }
     if (!artRect.isEmpty()) {
-        drawCover(p,artRect,album,artRect.width()>90?qBound(9.,artRect.width()*.04,20.):5.,artRect.width()>90);
+        const bool large=immersive && artRect.width()>90;
+        const auto frame=artRect.adjusted(-22,-12,22,34);
+        if (event->region().intersects(frame)) {
+            const auto radius=artRect.width()>90?qBound(9.,artRect.width()*.04,20.):5.;
+            const auto dpr=devicePixelRatioF();
+            const auto pixels=QTransform::fromScale(dpr,dpr).mapRect(QRectF(frame)).toAlignedRect();
+            if (large && qint64(pixels.width())*pixels.height()<=4*1024*1024) {
+                // The cover, rounded clip and soft shadow stay fixed as the sky
+                // moves. Preserve the original subpixel offset on scaled displays.
+                const auto origin=QPointF(pixels.topLeft())/dpr;
+                if (coverLayer.isNull() || coverBounds!=frame || coverLayer.devicePixelRatio()!=dpr) {
+                    coverLayer=QImage(pixels.size(),QImage::Format_ARGB32_Premultiplied);
+                    coverLayer.setDevicePixelRatio(dpr);
+                    coverLayer.fill(Qt::transparent);
+                    QPainter art(&coverLayer);
+                    drawCover(art,QRectF(artRect).translated(-origin),album,radius);
+                    coverBounds=frame;
+                }
+                p.drawImage(origin,coverLayer);
+            } else drawCover(p,artRect,album,radius,artRect.width()>90);
+        }
         auto draw=[&](const QRect &r,QString text,int px,QFont::Weight wt,double opacity) {
             p.setPen(white(opacity));
             p.setFont(textFont(px,wt));
             p.drawText(r,Qt::AlignVCenter|Qt::AlignLeft,p.fontMetrics().elidedText(text,Qt::ElideRight,r.width()));
         };
-        const bool large=immersive && artRect.width()>90;
         draw(trackRect,play.title(),large?(height()<644?20:24):immersive?18:14,QFont::DemiBold,.99);
         QString artist=play.artist();
         if (play.mode()!=Playback::Mode::Follow) artist+=(artist.isEmpty()?"":"   ·   ")+play.sourceText();

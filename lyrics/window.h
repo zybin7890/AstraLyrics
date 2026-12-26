@@ -57,7 +57,8 @@ private:
     QPushButton *restoreScroll;
     std::array<std::unique_ptr<Floating>,3> floating;
     Atmosphere sky;
-    QImage album;
+    QImage album, coverLayer;
+    QRect coverBounds;
     QTimer frames,fadeInfo,idle;
     QVariantAnimation stripFade;
     QList<Tool*> stripTools;
@@ -65,7 +66,6 @@ private:
     bool nearStrip = false;
     QElapsedTimer elapsed;
     double phase = 0.;
-    int tickNumber = 0;
     int volume = -1, priorVolume=55;
     bool shuffle = false, hideTools = false, wasMaximized = false;
     bool holdingHome = false, startPending = false;

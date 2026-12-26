@@ -1,6 +1,7 @@
 #pragma once
 #include <QAbstractButton>
 #include <QColor>
+#include <QFuture>
 #include <QImage>
 #include <QSettings>
 #include <QSlider>
@@ -36,12 +37,15 @@ QIcon actionIcon(const QString &name);
 class Atmosphere {
 public:
     void setSource(const QImage &image, int theme, bool forLyrics = false);
+    void releaseFrames();
     void paint(QPainter &p, const QRect &area, double seconds, bool theater);
     QColor accent() const { return colors[3]; }
+    static qint64 frameAt(double seconds) { return qint64(seconds*12.); }
 private:
     std::array<QColor,4> colors;
-    QImage mesh;
-    qint64 previous = -1;
+    QImage mesh,backdrop;
+    QFuture<QImage> pending;
+    qint64 previous = -1, scheduled = -1;
     bool flat = false;
     bool lyrics = false;
     void rebuild(double seconds, bool theater);

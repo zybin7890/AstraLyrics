@@ -14,6 +14,11 @@
 #include <cmath>
 
 namespace Lyrics {
+struct LineMask {
+    QImage pixels;
+    QPointF phase;
+};
+
 namespace {
 struct Glow {
     int from = -1;
@@ -82,8 +87,59 @@ struct Typeset {
         layout->draw(&p,pos);
     }
 
+    // A timed verse can span many visual lines. Keep the non-moving glyphs at
+    // native backing-store resolution, independent of scroll and edge opacity.
+    // The current line still goes through the live reveal, lift and glow below.
+    static void stableLine(QPainter &p, QPointF pos, const QTextLine &line, QColor color,
+                           int viewport, quint64 key, QCache<quint64,LineMask> &cache)
+    {
+        const qreal dpr=p.device()->devicePixelRatioF();
+        const int pad=qCeil(line.height()*.35);
+        const QRectF bounds=QRectF(pos+line.position(),QSizeF(line.width(),line.height()))
+            .adjusted(-pad,-pad,pad,pad);
+        const int width=qCeil(bounds.width()*dpr)+1, height=qCeil(bounds.height()*dpr)+1;
+        auto *mask=cache.object(key);
+        if (!mask || mask->pixels.devicePixelRatio()!=dpr) {
+            if (qint64(width)*height>cache.maxCost()/4) {
+                p.setPen(ink(p,color,viewport));
+                line.draw(&p,pos);
+                return;
+            }
+            const QPointF physical=p.deviceTransform().map(bounds.topLeft());
+            const QPointF phase=(physical-QPointF(std::floor(physical.x()),std::floor(physical.y())))/dpr;
+            mask=new LineMask{QImage(width,height,QImage::Format_ARGB32_Premultiplied),phase};
+            mask->pixels.setDevicePixelRatio(dpr);
+            mask->pixels.fill(Qt::transparent);
+            QPainter raster(&mask->pixels);
+            raster.setRenderHint(QPainter::TextAntialiasing);
+            raster.setPen(Qt::white);
+            line.draw(&raster,pos-bounds.topLeft()+phase);
+            raster.end();
+            cache.insert(key,mask,int(mask->pixels.sizeInBytes()));
+        }
+        const auto origin=bounds.topLeft()-mask->phase;
+        const qreal top=bounds.top()+p.worldTransform().dy();
+        const qreal edge=qMin(80.,viewport*.17);
+        p.save();
+        if (viewport) p.setRenderHint(QPainter::SmoothPixmapTransform);
+        if (viewport && (top<edge || top+bounds.height()>viewport-edge)) {
+            QImage faded=mask->pixels;
+            QPainter opacity(&faded);
+            opacity.translate(-origin);
+            opacity.setCompositionMode(QPainter::CompositionMode_SourceIn);
+            opacity.fillRect(bounds,ink(p,color,viewport).brush());
+            opacity.end();
+            p.drawImage(origin,faded);
+        } else {
+            p.setOpacity(p.opacity()*color.alphaF());
+            p.drawImage(origin,mask->pixels);
+        }
+        p.restore();
+    }
+
     void reveal(QPainter &p, QPointF pos, const Line &lyric, qint64 time,
-                const Style &look, int viewport, Glow &glow) const
+                const Style &look, int viewport, Glow &glow, int row,
+                QCache<quint64,LineMask> *cache) const
     {
         if (!layout) return;
         const auto cursor = lyric.progress(time);
@@ -100,8 +156,20 @@ struct Typeset {
         const auto part=viewport ? layout->lineForTextPosition(at) : QTextLine{};
         for (int i=0;i<layout->lineCount();++i) {
             const auto line = layout->lineAt(i);
+            if (viewport) {
+                const double y=(pos.y()+line.y())*p.worldTransform().m22()+p.worldTransform().dy();
+                if (y>viewport+line.height() || y+line.height()*2<0) continue;
+            }
             const int begin = line.textStart();
             const int end = begin + line.textLength();
+            auto fixed=[&](const QColor &color) {
+                if (cache && layout->lineCount()>1 && p.worldTransform().m11()==1.)
+                    stableLine(p,pos,line,color,viewport,(quint64(row)<<32)|quint32(i),*cache);
+                else {
+                    p.setPen(ink(p,color,viewport));
+                    line.draw(&p,pos);
+                }
+            };
             if (part.isValid() && i!=part.lineNumber()) {
                 // The document has one timestamped verse, even across screenfuls.
                 // Keep only the current visual line at full strength.
@@ -109,18 +177,15 @@ struct Typeset {
                 double dim=qAbs(gap)==1 ? (gap>0?.45:.51) : qAbs(gap)==2 ? .32 : .21;
                 if (gap==1 && look.animate)
                     dim=std::lerp(1.,dim,lyric_ease((cursor-part.textStart())*3.));
-                p.setPen(ink(p,white(dim),viewport));
-                line.draw(&p,pos);
+                fixed(white(dim));
                 continue;
             }
             if (cursor <= begin) {
-                p.setPen(pending);
-                line.draw(&p,pos);
+                fixed(pending);
                 continue;
             }
             if (cursor >= end) {
-                p.setPen(white());
-                line.draw(&p,pos);
+                fixed(white());
                 continue;
             }
             int character = qFloor(cursor);
@@ -206,7 +271,8 @@ struct Canvas::Row {
     double middle() const { return top + height * .5; }
 };
 
-Canvas::Canvas(Playback &player, const Style &s, QWidget *parent) : QWidget(parent), play(player), look(s)
+Canvas::Canvas(Playback &player, const Style &s, QWidget *parent)
+    : QWidget(parent), play(player), look(s), wrappedLines(8*1024*1024)
 {
     setObjectName("lyricsCanvas");
     setAccessibleName(QStringLiteral("滚动歌词"));
@@ -261,6 +327,7 @@ void Canvas::setDocked(bool enabled)
 void Canvas::resetLayout()
 {
     softRows.clear();
+    wrappedLines.clear();
     rows.clear();
     resume.stop();
     timer.stop();
@@ -510,7 +577,8 @@ void Canvas::paintRow(QPainter &p, int i, const QRectF &box, qint64 now)
             p.drawEllipse(QPointF(left+18*k,row.height*.5),radius,radius);
         }
     } else if (active && look.words && !line.words.isEmpty()) {
-        row.main.reveal(p,pos,line,now,look,immersive && row.height>height()*.8 ? height() : 0,row.glow);
+        row.main.reveal(p,pos,line,now,look,immersive && row.height>height()*.8 ? height() : 0,
+                        row.glow,i,immersive ? &wrappedLines : nullptr);
     } else {
         row.main.draw(p,pos,white(opacity+(1.-opacity)*emphasis),viewport);
     }

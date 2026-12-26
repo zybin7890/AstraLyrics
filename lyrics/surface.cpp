@@ -10,6 +10,7 @@
 #include <QStyleFactory>
 #include <QToolTip>
 #include <QWindow>
+#include <QtConcurrentRun>
 #include <cmath>
 
 namespace Lyrics {
@@ -329,7 +330,16 @@ void Atmosphere::setSource(const QImage &img, int theme, bool forLyrics)
             colors[2]=tone(dark,.13);
         }
     }
-    previous = -1;
+    previous=-1;
+    releaseFrames();
+}
+
+void Atmosphere::releaseFrames()
+{
+    if (scheduled<0) return;
+    previous=scheduled=-1;
+    backdrop={};
+    pending={};
 }
 
 void Atmosphere::rebuild(double time, bool theater)
@@ -381,13 +391,39 @@ void Atmosphere::rebuild(double time, bool theater)
 
 void Atmosphere::paint(QPainter &p, const QRect &rect, double seconds, bool theater)
 {
-    const qint64 frame = qint64(seconds * 12.0);
-    if (frame != previous || theater != flat) {
-        rebuild(seconds,theater);
-        previous = frame;
+    const auto frame=frameAt(seconds);
+    const auto dpr=p.device()->devicePixelRatioF();
+    const auto size=rect.size()*dpr;
+    const bool animate=lyrics && !theater && seconds>0 && qint64(size.width())*size.height()<=9*1024*1024;
+    if (frame!=previous || theater!=flat ||
+        (!backdrop.isNull() && (backdrop.size()!=size || backdrop.devicePixelRatio()!=dpr))) {
+        backdrop={};
+        if (animate && scheduled==frame && pending.isFinished() && !pending.isCanceled()) {
+            auto ready=pending.takeResult();
+            if (ready.size()==size) {
+                ready.setDevicePixelRatio(dpr);
+                backdrop=std::move(ready);
+            }
+        }
+        if (backdrop.isNull()) rebuild(seconds,theater);
+        previous=frame;
+    }
+    // The mesh evolves at 12 Hz while words are repainted up to 125 Hz.
+    // Prepare just the next frame, without holding a QWidget or waiting for it.
+    // A resize, late worker or new track can always use the live mesh above.
+    if (animate && scheduled<frame+1 && !pending.isRunning()) {
+        scheduled=frame+1;
+        pending=QtConcurrent::run([palette=colors,size,next=scheduled]{
+            Atmosphere sky;
+            sky.colors=palette;
+            sky.lyrics=true;
+            sky.rebuild(next/12.,false);
+            return sky.mesh.scaled(size,Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
+        });
     }
     p.setRenderHint(QPainter::SmoothPixmapTransform);
-    p.drawImage(rect,mesh);
+    if (backdrop.isNull()) p.drawImage(rect,mesh);
+    else p.drawImage(rect.topLeft(),backdrop);
 }
 
 Tool::Tool(QWidget *parent, QString name, QString label, const QString &tip, int size)

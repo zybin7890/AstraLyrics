@@ -11,6 +11,7 @@ class QPushButton;
 
 namespace Lyrics {
 
+struct LineMask;
 class Canvas final : public QWidget {
     Q_OBJECT
 public:
@@ -49,6 +50,7 @@ private:
     const Style &look;
     std::vector<std::unique_ptr<Row>> rows;
     QCache<int,QImage> softRows{2*1024*1024};
+    QCache<quint64,LineMask> wrappedLines;
     QElapsedTimer motion;
     QTimer timer, resume;
     QPushButton *lookup, *local;

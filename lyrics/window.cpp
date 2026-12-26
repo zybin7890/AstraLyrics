@@ -652,6 +652,7 @@ void Window::refreshCover()
 {
     sky.setSource(play.cover(),look.theme,true);
     album=coverSquare(play.cover(),1000);
+    coverLayer={};
     update();
 }
 void Window::applyLook()
@@ -697,6 +698,10 @@ void Window::refresh()
     const bool remote=play.mode()==Playback::Mode::Follow;
     const bool linked=(service->connected() || service->soloistActive()) && remote;
     const bool immersion=view==View::Apple;
+    if (!immersion) {
+        sky.releaseFrames();
+        coverLayer={};
+    }
     const auto uri=service->connected() && remote && play.track().uri.startsWith("spotify:track:") ? play.track().uri : QString();
     if (currentUri!=uri) {
         currentUri=uri;
@@ -760,8 +765,9 @@ void Window::tick()
 }
 void Window::animate()
 {
-    phase+=qMin<qint64>(elapsed.restart(),100)/1000.;
-    ++tickNumber;
+    const auto prior=Atmosphere::frameAt(phase);
+    phase+=qMin<qint64>(elapsed.nsecsElapsed(),100000000)/1.e9;
+    elapsed.restart();
     bool visible=!isMinimized() && isVisible();
     if (!visible) {
         bool floats=false;
@@ -772,7 +778,7 @@ void Window::animate()
     const int desired=qBound(8,qRound(1000./qMax(60.,screen()->refreshRate())),17);
     if (frames.interval()!=desired) frames.setInterval(desired);
     tick();
-    if (view==View::Apple && look.animate && tickNumber%qMax(1,qRound(83./desired))==0) update();
+    if (view==View::Apple && look.animate && prior!=Atmosphere::frameAt(phase)) update();
 }
 
 void Window::toastText(const QString &message)

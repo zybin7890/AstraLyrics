@@ -46,7 +46,7 @@ int main(int argc, char **argv)
 #endif
     QCoreApplication::setOrganizationName("AstraSuite");
     QCoreApplication::setApplicationName("AstraLyrics");
-    QCoreApplication::setApplicationVersion("1.4.0");
+    QCoreApplication::setApplicationVersion("1.5.0");
     QApplication::setApplicationDisplayName("Astra Lyrics");
     QThreadPool::globalInstance()->start([] { Lyrics::Playback::sampleCover(); });
     QApplication::setWindowIcon(QIcon(":/astra/app.png"));

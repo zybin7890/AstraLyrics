@@ -15,6 +15,10 @@
 
 ![播放控制、音乐库和歌词侧栏](docs/sidebar.png)
 
+## 沉浸视图的操作
+
+按 Ctrl+2 进入沉浸视图。滚动歌词可预览前后文，单击歌词跳到对应时间。换行和逐字高亮会复用文字布局，封面与背景独立绘制。退出沉浸页后释放背景缓存。
+
 ## 播放、歌词与隐私
 
 可以在同一个窗口搜索歌曲、浏览最近播放、点赞歌曲和歌单，浏览专辑，调整音量或切换 Connect 设备。按 `Ctrl+J` 看队列，选中一首歌后按 `Ctrl+Enter` 加入队列。音频由 Spotify 客户端、Soloist 或其他已连接设备播放。首次显示主窗口无需等待网络授权。
@@ -58,7 +62,7 @@ Windows 11 x64 可选当前用户安装包或便携 ZIP。便携版请完整解�
 Debian 13 amd64 下载 DEB 后，在下载目录运行以下命令。
 
 ```sh
-sudo apt install ./astralyrics_1.4.0_amd64.deb
+sudo apt install ./astralyrics_1.5.0_amd64.deb
 ```
 
 ## 许可
