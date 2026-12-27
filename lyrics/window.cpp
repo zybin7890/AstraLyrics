@@ -27,6 +27,7 @@
 #include <QSignalBlocker>
 #include <QUrl>
 #include <QWindow>
+#include <spotifydata.h>
 #ifdef Q_OS_WIN
 // clang-format off
 #  include <windows.h>
@@ -174,6 +175,11 @@ Window::Window ( const QString& path )
         this,
         [ this ]
         {
+            // Alt+number transfers the draft into the search page. On opening a
+            // pasted link, discard the toolbar copy and its tracking parameters too.
+            if ( library->page () == Library::Page::Shared && !globalSearch->text ().isEmpty ()
+                 && spotify_data::sharedUri ( globalSearch->text () ) )
+                globalSearch->setText ( {} );
             if ( view == View::Home )
                 refresh ();
         }
@@ -514,10 +520,12 @@ void Window::setupControls ()
     globalSearch = new QLineEdit ( this );
     globalSearch->setObjectName ( "globalSearch" );
     globalSearch->setAccessibleName ( QStringLiteral ( "全局搜索 Spotify" ) );
-    globalSearch->setClearButtonEnabled ( true );
+    enableSearchClear ( globalSearch );
     globalSearch->setFont ( textFont ( 14, QFont::Medium ) );
     globalSearch->setPlaceholderText ( QStringLiteral ( "搜索音乐或粘贴 Spotify 链接" ) );
-    globalSearch->setToolTip ( QStringLiteral ( "搜索音乐，或粘贴 Spotify 链接和 URI    Ctrl+K" ) );
+    globalSearch->setToolTip (
+        QStringLiteral ( "Ctrl+K 搜索音乐或粘贴 Spotify 链接\nAlt+1 至 Alt+6 选择分类，回车搜索" )
+    );
     auto* searchAction = globalSearch->addAction ( actionIcon ( "search" ), QLineEdit::LeadingPosition );
     connect ( searchAction, &QAction::triggered, this, &Window::focusSearch );
     globalSearch->setStyleSheet (
@@ -536,7 +544,7 @@ void Window::setupControls ()
             holdingHome = true;
             library->searchSpotify ( query );
             if ( library->page () == Library::Page::Shared )
-                globalSearch->clear ();
+                globalSearch->setText ( {} );
         }
     );
     menuTool = tool (
@@ -1966,6 +1974,16 @@ bool Window::eventFilter ( QObject* object, QEvent* e )
 #endif
     if ( !w || w->window () != this )
         return false;
+    if ( w == globalSearch && e->type () == QEvent::KeyPress )
+    {
+        const auto* key = static_cast<QKeyEvent*> ( e );
+        if ( key->modifiers () == Qt::AltModifier && key->key () >= Qt::Key_1 && key->key () <= Qt::Key_6 )
+        {
+            holdingHome = true;
+            library->openSearchDraft ( key->key () - Qt::Key_1, *globalSearch );
+            return true;
+        }
+    }
     if ( view == View::Apple )
     {
         if ( e->type () == QEvent::MouseMove )

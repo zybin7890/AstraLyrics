@@ -41,7 +41,9 @@ Astra Lyrics 是独立客户端。Spotify 为 Spotify AB 的商标。软件包�
 
 连接 Spotify 后按 `Ctrl+K`，输入名称，或粘贴 open.spotify.com 分享链接、Spotify URI 后按回车。打开分享内容不会自动播放。
 
-按 `Alt+6` 只看歌单，点开后查看曲目。若 Spotify 未提供曲目列表，可在右上角点“在 Spotify 打开”，或按 `F5` 重试。按 `Ctrl+Tab` 轮换分类，`Alt+1` 至 `Alt+5` 依次打开全部、歌曲、艺人、专辑和歌词。
+在顶栏输入时可直接按 `Alt+6` 选歌单，或按 `Alt+5` 选歌词。文字和选区会保留，按回车后才发送查询。点输入框右侧的 × 可清空，按 `Ctrl+Z` 可以撤销。也可以先按 `Tab` 选中清除按钮，再按回车或空格。
+
+点开歌单查看曲目。若 Spotify 未提供曲目列表，可在右上角点“在 Spotify 打开”，或按 `F5` 重试。按 `Ctrl+Tab` 轮换分类，`Alt+1` 至 `Alt+5` 依次打开全部、歌曲、艺人、专辑和歌词。
 
 <p><img src="docs/search.png" width="70%" alt="在歌曲和歌单中搜索慢车"> <img src="docs/search-compact.png" width="25%" alt="窄窗口中的歌单搜索"></p>
 
@@ -94,7 +96,7 @@ Windows 11 x64 可选当前用户安装包或便携 ZIP。便携版请完整解�
 Debian 13 amd64 下载 DEB 后，在下载目录运行以下命令。
 
 ```sh
-sudo apt install ./astralyrics_1.10.0_amd64.deb
+sudo apt install ./astralyrics_1.11.0_amd64.deb
 ```
 
 ## 许可

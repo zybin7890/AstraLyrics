@@ -48,6 +48,7 @@ public:
     void        go ( Page page, const QString& query = {}, bool lyrics = false );
     void        goBack ();
     void        focusSearch ();
+    void        openSearchDraft ( int index, const QLineEdit& from );
     bool        focusPlaylistSearch ();
     bool        clearPlaylistSearch ();
     void        refresh ();

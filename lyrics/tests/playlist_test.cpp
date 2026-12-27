@@ -738,6 +738,12 @@ private slots:
         snapshot ( panel, "duplicate" );
         search->setText ( "公路" );
         QCOMPARE ( list->count (), 1 );
+        auto* clear = search->findChild<QAbstractButton*> ( "clearSearch" );
+        QVERIFY ( clear && clear->isVisible () && search->rect ().contains ( clear->geometry () ) );
+        QTest::mouseClick ( clear, Qt::LeftButton );
+        QCOMPARE ( list->count (), 4 );
+        QTest::keyClick ( search, Qt::Key_Z, Qt::ControlModifier );
+        QCOMPARE ( list->count (), 1 );
         QTest::keyClick ( search, Qt::Key_Return );
         QCOMPARE ( list->currentRow (), 0 );
         click ( panel, "playlistMode" );

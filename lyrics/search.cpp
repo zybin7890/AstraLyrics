@@ -19,6 +19,21 @@ namespace
 constexpr int order[] = { AllMusic, Songs, Artists, Albums, LyricSearch, PlaylistSearch };
 }
 
+void Library::openSearchDraft ( int index, const QLineEdit& from )
+{
+    if ( index < 0 || index >= int ( std::size ( order ) ) )
+        return;
+    const int cursor = from.cursorPosition ();
+    const int anchor = from.hasSelectedText ()
+                         ? ( cursor == from.selectionStart () ? from.selectionEnd () : from.selectionStart () )
+                         : cursor;
+    // Moving the draft is not a submission. Neither a previous matching
+    // search session nor a pasted share link should start a request.
+    music.reset ();
+    navigate ( Page::Search, from.text (), order[ index ] );
+    search->setSelection ( anchor, cursor - anchor );
+}
+
 void Library::setupSearch ()
 {
     if ( searchTabs )

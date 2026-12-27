@@ -763,7 +763,7 @@ void Window::showFind ()
     auto* layout = new QVBoxLayout ( &dialog );
     auto* q      = new QLineEdit;
     q->setPlaceholderText ( QStringLiteral ( "输入原文、翻译或注音" ) );
-    q->setClearButtonEnabled ( true );
+    enableSearchClear ( q );
     auto* results = new QListWidget;
     layout->addWidget ( q );
     layout->addWidget ( results, 1 );

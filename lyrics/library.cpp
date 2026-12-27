@@ -909,7 +909,7 @@ Library::Library ( Playback& player, QSettings& settings, Style& s, QWidget* par
     row->addWidget ( scope );
     search = new QLineEdit ( browser );
     search->setObjectName ( "searchQuery" );
-    search->setClearButtonEnabled ( true );
+    enableSearchClear ( search );
     search->setPlaceholderText ( QStringLiteral ( "输入歌名或艺人，按回车搜索" ) );
     row->addWidget ( search, 1 );
     auto* submit = new QPushButton ( actionIcon ( "search" ), QStringLiteral ( "搜索" ), browser );
@@ -1890,10 +1890,9 @@ void Library::navigate (
     candidates.clear ();
     stack->setCurrentIndex ( page == Page::Home ? 0 : 1 );
     if ( playlistSearch )
-    {
-        const QSignalBlocker block ( playlistSearch );
+        // filterPlaylist ignores the restored term. Keep textChanged available
+        // to the embedded clear button when switching directly between lists.
         playlistSearch->setText ( playlist.term );
-    }
     if ( page == Page::Home )
         refresh ();
     else if ( page == Page::Search )

@@ -59,7 +59,9 @@ Soloist 是活动设备时，播放、跳转、音量、随机、循环和队列
 
 - 按 Ctrl+K，输入歌曲、艺人、专辑或歌单名称，按回车搜索。“全部”会一起显示四类音乐结果。Spotify 返回[最佳匹配](https://developer.spotify.com/personal/documentation/web-api/reference/search)时，它会出现在最前面。
 - 收到歌曲、专辑、歌单或艺人分享时，按 Ctrl+K 粘贴完整的 open.spotify.com 链接或 [Spotify URI](https://developer.spotify.com/personal/documentation/web-api/concepts/spotify-uris-ids)，回车查看。打开歌曲不会自动播放。点“播放”或在详情中再按一次回车即可播放，Ctrl+Enter 加入队列。链接的跟踪参数会被丢弃，短链接不会自动跳转。
-- 点击歌曲播放，点击歌曲下方的艺人名查看作品。点“查看全部”可进入相应分类和翻页。用 Ctrl+Tab 切换分类，或按 Alt+1 至 Alt+6 依次选择全部、歌曲、艺人、专辑、歌词、歌单。小窗口会将分类收进搜索框旁的菜单。
+- 按 Ctrl+K 后可直接按 Alt+1 至 Alt+6，依次选择全部、歌曲、艺人、专辑、歌词、歌单。切换时保留已输入的文字，按回车提交。Alt+5 只切换到歌词搜索，不会自动把草稿发给歌词源。
+- 点击歌曲播放，点击歌曲下方的艺人名查看作品。点“查看全部”可进入相应分类和翻页。用 Ctrl+Tab 切换分类。小窗口会将分类收进搜索框旁的菜单。
+- 点击输入框右侧的 ×，或按 Tab 选中它再按空格或回车清空。焦点会回到输入框，按 Ctrl+Z 可撤销清空。
 - 按 Alt+6 可只搜歌单。选中歌单后按回车查看曲目，按 Ctrl+F 在歌单内查找。Spotify [未向应用提供曲目](https://developer.spotify.com/personal/documentation/web-api/reference/get-playlists-items)时，可点歌单标题旁的“在 Spotify 打开”。打开歌单不会自动播放。
 - 在输入框按 ↓ 浏览结果，用方向键移动，回车打开，Shift+F10 查看更多操作。Alt+← 返回上一个列表时会保留原来的位置。按 F5 重新搜索。
 - 选择“专辑”可按专辑名或艺人查找，也可以选中一首歌，点“查看专辑”。歌词搜索独立于 Spotify，选择“歌词”后按回车才会把搜索词交给所选歌词来源。

@@ -7,6 +7,8 @@
 #include <QSettings>
 #include <QSlider>
 
+class QLineEdit;
+
 namespace Lyrics
 {
 struct Style
@@ -35,6 +37,7 @@ void   drawCover ( QPainter& p, const QRectF& rect, const QImage& image, qreal r
 void   drawGlyph ( QPainter& p, const QString& name, const QRectF& rect, const QColor& color );
 void   applyPalette ();
 QIcon  actionIcon ( const QString& name );
+void   enableSearchClear ( QLineEdit* field );
 
 class Atmosphere
 {

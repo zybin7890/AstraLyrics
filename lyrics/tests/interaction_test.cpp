@@ -361,6 +361,124 @@ private slots:
         QCOMPARE ( library->page (), Library::Page::Home );
         QVERIFY ( !api->connected () && !main->transport ().connection ().isEnabled () );
     }
+    void searchDraftShortcuts ()
+    {
+        QSettings options ( temporary.filePath ( "search-draft.ini" ), QSettings::IniFormat );
+        options.setValue ( "lyrics/manualSources", QString () );
+        options.sync ();
+        Window win ( options.fileName () );
+        win.resize ( 1150, 754 );
+        win.show ();
+        win.activateWindow ();
+        QVERIFY ( QTest::qWaitForWindowActive ( &win ) );
+        auto* library = win.findChild<Library*> ();
+        auto* field   = win.findChild<QLineEdit*> ( "searchQuery" );
+        auto* global  = win.findChild<QLineEdit*> ( "globalSearch" );
+        auto* scope   = win.findChild<QComboBox*> ( "searchScope" );
+        auto* sources = win.findChild<Sources*> ( "searchSources" );
+        auto& play    = win.transport ();
+        QVERIFY ( library && field && global && scope && sources );
+        QVERIFY ( !play.connection ().isEnabled () && !play.connection ().spotify ()->connected () );
+        QVERIFY ( sources->order ().isEmpty () );
+        auto* clear = global->findChild<QAbstractButton*> ( "clearSearch" );
+        auto* erase = field->findChild<QAbstractButton*> ( "clearSearch" );
+        QVERIFY ( clear && erase && !clear->isVisible () );
+        QTest::keyClick ( &win, Qt::Key_K, Qt::ControlModifier );
+        QVERIFY ( global->hasFocus () );
+        QTest::keyClicks ( global, "65" );
+        QCOMPARE ( global->text (), "65" );
+        QCOMPARE ( library->page (), Library::Page::Home );
+        QVERIFY ( clear->isVisible () && clear->width () >= 26 && clear->height () >= 26 );
+        QTest::keyClick ( global, Qt::Key_Tab );
+        QVERIFY ( clear->hasFocus () );
+        QTest::keyClick ( clear, Qt::Key_Return );
+        QVERIFY ( global->hasFocus () && global->text ().isEmpty () && !clear->isVisible () );
+        QCOMPARE ( library->page (), Library::Page::Home );
+        QTest::keyClick ( global, Qt::Key_Z, Qt::ControlModifier );
+        QCOMPARE ( global->text (), "65" );
+        const QString draft  = QStringLiteral ( "  山谷列车 65 / 南岸  " );
+        constexpr int tabs[] = { AllMusic, Songs, Artists, Albums, LyricSearch, PlaylistSearch };
+        for ( int index : { 5, 4, 0, 1, 2, 3 } )
+        {
+            QTest::keyClick ( &win, Qt::Key_K, Qt::ControlModifier );
+            QVERIFY ( global->hasFocus () );
+            global->setText ( draft );
+            global->setCursorPosition ( 4 );
+            if ( index == 1 )
+                global->setSelection ( 8, -3 );
+            if ( index == 5 )
+                snapshot ( win, "draft-toolbar" );
+            const auto selected = global->selectedText ();
+            const int  caret    = global->cursorPosition ();
+            QTest::keyClick ( global, Qt::Key ( Qt::Key_1 + index ), Qt::AltModifier );
+            QCOMPARE ( library->page (), Library::Page::Search );
+            QCOMPARE ( scope->currentIndex (), tabs[ index ] );
+            QVERIFY ( field->hasFocus () && erase->isVisible () );
+            QCOMPARE ( field->text (), draft );
+            QCOMPARE ( field->cursorPosition (), caret );
+            QCOMPARE ( field->selectedText (), selected );
+            QCOMPARE ( sources->isVisible (), tabs[ index ] == LyricSearch );
+            QVERIFY ( !play.playing () );
+            if ( index == 5 )
+            {
+                QTest::keyClick ( field, Qt::Key_5, Qt::AltModifier );
+                QCOMPARE ( scope->currentIndex (), LyricSearch );
+                QCOMPARE ( field->text (), draft );
+                QTest::keyClick ( field, Qt::Key_6, Qt::AltModifier );
+                QCOMPARE ( scope->currentIndex (), PlaylistSearch );
+                QCOMPARE ( field->text (), draft );
+                snapshot ( win, "draft-playlists" );
+            }
+            QTest::keyClick ( field, Qt::Key_Left, Qt::AltModifier );
+            QCOMPARE ( library->page (), Library::Page::Home );
+            QCOMPARE ( global->text (), draft );
+        }
+        win.resize ( 390, 748 );
+        QTest::keyClick ( &win, Qt::Key_K, Qt::ControlModifier );
+        QVERIFY ( field->hasFocus () && !global->isVisible () );
+        field->setText ( draft );
+        QTest::keyClick ( field, Qt::Key_6, Qt::AltModifier );
+        QCOMPARE ( scope->currentIndex (), PlaylistSearch );
+        QCOMPARE ( field->text (), draft );
+        QVERIFY ( field->rect ().contains ( erase->geometry () ) );
+        QTest::keyClick ( field, Qt::Key_Tab );
+        QVERIFY ( erase->hasFocus () );
+        snapshot ( win, "draft-clear-focus" );
+        QSignalSpy edits ( field, &QLineEdit::textEdited );
+        QTest::keyClick ( erase, Qt::Key_Space );
+        QCOMPARE ( edits.count (), 1 );
+        QVERIFY ( field->text ().isEmpty () && !erase->isVisible () && field->hasFocus () );
+        QTest::keyClick ( field, Qt::Key_Z, Qt::ControlModifier );
+        QCOMPARE ( field->text (), draft );
+        win.resize ( 390, 460 );
+        QCoreApplication::processEvents ();
+        QVERIFY ( scope->isVisible () && field->rect ().contains ( erase->geometry () ) );
+        QTest::keyClick ( field, Qt::Key_5, Qt::AltModifier );
+        QCOMPARE ( scope->currentIndex (), LyricSearch );
+        QCOMPARE ( field->text (), draft );
+        snapshot ( win, "draft-menu" );
+        scope->setFocus ();
+        QVERIFY ( erase->isVisible () );
+        QCOMPARE ( field->childAt ( erase->pos () + QPoint ( 2, 3 ) ), erase );
+        QTest::mouseClick ( erase, Qt::LeftButton, Qt::NoModifier, QPoint ( 2, 3 ) );
+        QVERIFY ( field->text ().isEmpty () && !erase->isVisible () && field->hasFocus () );
+        QTest::keyClicks ( field, "654321" );
+        QCOMPARE ( field->text (), "654321" );
+        QVERIFY ( !play.playing () && !play.connection ().isEnabled () );
+        // Links remain editable on a category change. Only Enter opens details.
+        win.resize ( 1150, 754 );
+        QTest::keyClick ( field, Qt::Key_Left, Qt::AltModifier );
+        QTest::keyClick ( &win, Qt::Key_K, Qt::ControlModifier );
+        const auto link = "https://open.spotify.com/track/" + QString ( 22, 'T' ) + "?si=test-marker";
+        global->setText ( link );
+        QTest::keyClick ( global, Qt::Key_5, Qt::AltModifier );
+        QCOMPARE ( field->text (), link );
+        QCOMPARE ( library->page (), Library::Page::Search );
+        QTest::keyClick ( field, Qt::Key_Return );
+        QCOMPARE ( library->page (), Library::Page::Shared );
+        QVERIFY ( field->text ().isEmpty () && global->text ().isEmpty () && !global->isUndoAvailable () );
+        QVERIFY ( !play.playing () && !play.connection ().isEnabled () );
+    }
     void spotifyShares ()
     {
         Window win ( temporary.filePath ( "share.ini" ) );
@@ -903,6 +1021,11 @@ private slots:
         click ( "previousPage" );
         QCOMPARE ( rows->count (), 10 );
         QCOMPARE ( failed.count (), 1 ); // Only the explicit restriction signal.
+        auto* clear = field->findChild<QAbstractButton*> ( "clearSearch" );
+        QVERIFY ( clear && clear->isVisible () );
+        QTest::mouseClick ( clear, Qt::LeftButton );
+        QVERIFY ( field->hasFocus () && field->text ().isEmpty () && !clear->isVisible () );
+        QCOMPARE ( rows->count (), 0 );
         field->selectAll ();
         QTest::keyClicks ( field, "new" );
         request ( "searchSubmit" );
@@ -1497,7 +1620,10 @@ private slots:
         QCOMPARE ( rows->count (), 6 );
         field->setText ( "Echo" );
         QCOMPARE ( rows->count (), 14 );
-        field->clear ();
+        auto* clearFilter = field->findChild<QAbstractButton*> ( "clearSearch" );
+        QVERIFY ( clearFilter && clearFilter->isVisible () );
+        QTest::mouseClick ( clearFilter, Qt::LeftButton );
+        QVERIFY ( field->hasFocus () && !clearFilter->isVisible () );
         QCOMPARE ( rows->count (), 6 );
         // An explicit refresh invalidates the cached pages. Closing a running
         // filter must also suppress late arrivals for that scan.

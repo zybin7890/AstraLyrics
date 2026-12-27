@@ -178,6 +178,7 @@ void PlaylistDialog::setup ( PlaylistWriter& session, const SpotifyItem& song )
     column->setSpacing ( 6 );
     auto* tools = new QHBoxLayout;
     search      = field ( this, "playlistFilter", "筛选已加载的歌单" );
+    enableSearchClear ( search );
     search->addAction ( actionIcon ( "search" ), QLineEdit::LeadingPosition );
     tools->addWidget ( search, 1 );
     load = button ( this, "playlistMore", "加载更多" );

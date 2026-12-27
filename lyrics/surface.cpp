@@ -5,6 +5,7 @@
 #include <cmath>
 #include <QApplication>
 #include <QFontDatabase>
+#include <QLineEdit>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -278,6 +279,93 @@ QIcon actionIcon ( const QString& name )
     p.end ();
     pix.setDevicePixelRatio ( 2 );
     return QIcon ( pix );
+}
+
+namespace
+{
+// A stable hit target and ink colour even when the platform's line-edit
+// action uses a dark icon or fades in after a programmatic text change.
+class SearchClear final : public QAbstractButton
+{
+    QLineEdit* field;
+    void       sync ()
+    {
+        const bool show = !field->isReadOnly () && !field->text ().isEmpty ();
+        if ( show == !isHidden () )
+            return;
+        auto margins = field->textMargins ();
+        margins.setRight ( show ? 26 : 0 );
+        field->setTextMargins ( margins );
+        setVisible ( show );
+    }
+    bool eventFilter ( QObject*, QEvent* e ) override
+    {
+        if ( e->type () == QEvent::Resize || e->type () == QEvent::Show )
+            move ( field->width () - width () - 5, ( field->height () - height () ) / 2 );
+        if ( e->type () == QEvent::Show || e->type () == QEvent::ReadOnlyChange )
+            sync ();
+        return false;
+    }
+    void keyPressEvent ( QKeyEvent* e ) override
+    {
+        if ( e->key () == Qt::Key_Return || e->key () == Qt::Key_Enter )
+        {
+            if ( !e->isAutoRepeat () )
+                click ();
+            return;
+        }
+        QAbstractButton::keyPressEvent ( e );
+    }
+    void paintEvent ( QPaintEvent* ) override
+    {
+        QPainter p ( this );
+        p.setRenderHint ( QPainter::Antialiasing );
+        p.translate ( width () * .5, height () * .5 );
+        if ( underMouse () || isDown () || hasFocus () )
+        {
+            p.setPen ( hasFocus () ? QPen ( QColor ( "#8ce6c5" ), 1.4 ) : QPen ( Qt::NoPen ) );
+            p.setBrush ( white ( isDown () ? .21 : .11 ) );
+            p.drawEllipse ( QPointF (), 12., 12. );
+        }
+        p.setPen ( QPen ( white ( underMouse () || hasFocus () ? 1. : .83 ), 1.7, Qt::SolidLine, Qt::RoundCap ) );
+        p.drawLine ( QPointF ( -4.5, -4.5 ), QPointF ( 4.5, 4.5 ) );
+        p.drawLine ( QPointF ( -4.5, 4.5 ), QPointF ( 4.5, -4.5 ) );
+    }
+
+public:
+    explicit SearchClear ( QLineEdit* edit )
+        : QAbstractButton ( edit )
+        , field ( edit )
+    {
+        setObjectName ( "clearSearch" );
+        setAccessibleName ( QStringLiteral ( "清除搜索内容" ) );
+        setToolTip ( accessibleName () );
+        setAttribute ( Qt::WA_Hover );
+        setFocusPolicy ( Qt::TabFocus );
+        setCursor ( Qt::PointingHandCursor );
+        setFixedSize ( 28, 28 );
+        field->installEventFilter ( this );
+        connect ( field, &QLineEdit::textChanged, this, &SearchClear::sync );
+        connect (
+            this,
+            &QAbstractButton::clicked,
+            this,
+            [ this ]
+            {
+                // Use an edit, so filters see textEdited and Ctrl+Z can undo it.
+                field->setFocus ( Qt::OtherFocusReason );
+                field->selectAll ();
+                field->del ();
+            }
+        );
+        sync ();
+    }
+};
+} // namespace
+void enableSearchClear ( QLineEdit* field )
+{
+    field->setClearButtonEnabled ( false );
+    new SearchClear ( field );
 }
 
 void applyPalette ()

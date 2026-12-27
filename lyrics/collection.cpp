@@ -55,7 +55,7 @@ void Library::setupPlaylistSearch ()
     playlistSearch->setAccessibleName ( QStringLiteral ( "在歌单内搜索" ) );
     playlistSearch->setToolTip ( QStringLiteral ( "按歌曲、艺人或专辑筛选，空格分隔多个关键词    Ctrl+F" ) );
     playlistSearch->addAction ( actionIcon ( "search" ), QLineEdit::LeadingPosition );
-    playlistSearch->setClearButtonEnabled ( true );
+    enableSearchClear ( playlistSearch );
     playlistSearch->setFixedHeight ( 38 );
     playlistSearch->setStyleSheet (
         "QLineEdit {color:#f5fcfa; background:#212c2d; border:1px solid #384647; border-radius:18px; padding:0 12px;}"
