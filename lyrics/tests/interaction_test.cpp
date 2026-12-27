@@ -20,7 +20,6 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QMimeData>
-#include <QPainter>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScopeGuard>
@@ -65,7 +64,26 @@ class LyricInteractionTest final : public QObject
     QString                 captures = qEnvironmentVariable ( "ASTRA_LYRICS_CAPTURE" );
     std::unique_ptr<Window> main;
     QJsonObject             stats;
-    QWidget*                component ( const QString& name ) const
+    QImage                  libraryArt;
+    // A single test-only contact sheet. Round each cell separately, then
+    // leave two source pixels at the joins so adjacent photos never bleed.
+    QImage tile ( int n ) const
+    {
+        const int width = libraryArt.width ();
+        const int side  = width / 4 - 4;
+        return libraryArt.copy ( ( n % 4 ) * width / 4 + 2, ( n / 4 ) * width / 4 + 2, side, side );
+    }
+    QImage artistImage ( int i ) const
+    {
+        return tile ( i < 8 ? i : i + 6 );
+    }
+    QImage albumImage ( int i ) const
+    {
+        if ( i == 0 )
+            return Playback::sampleCover ();
+        return tile ( i == 9 ? 5 : i + 7 );
+    }
+    QWidget* component ( const QString& name ) const
     {
         return main->findChild<QWidget*> ( name );
     }
@@ -107,6 +125,8 @@ private slots:
     void initTestCase ()
     {
         QVERIFY ( temporary.isValid () );
+        QVERIFY ( libraryArt.load ( QFINDTESTDATA ( "library-art.png" ) ) );
+        QCOMPARE ( libraryArt.width (), libraryArt.height () );
         if ( !captures.isEmpty () )
             QVERIFY ( QDir ().mkpath ( captures ) );
         QCoreApplication::setApplicationName ( "AstraLyricsInteractionTest" );
@@ -195,23 +215,7 @@ private slots:
             const auto    key   = QString::number ( i + 1 ).rightJustified ( 22, '0' );
             const QString image = i == 0 ? cover : "fixture:" + key;
             if ( i > 0 )
-            {
-                QImage   icon ( 160, 160, QImage::Format_RGB32 );
-                QPainter p ( &icon );
-                p.setRenderHint ( QPainter::Antialiasing );
-                QLinearGradient sky ( 0, 0, 120, 160 );
-                sky.setColorAt ( 0, QColor::fromHsv ( ( i * 63 + 82 ) % 360, 124, 249 ) );
-                sky.setColorAt ( 1, QColor::fromHsv ( ( i * 63 + 12 ) % 360, 206, 115 ) );
-                p.fillRect ( icon.rect (), sky );
-                p.setPen ( Qt::NoPen );
-                p.setBrush ( QColor ( 254, 233, 202, 210 ) );
-                p.drawEllipse ( 17 + ( i * 33 ) % 70, 11 + ( i * 13 ) % 58, 43 + i * 3, 43 + i * 3 );
-                p.setBrush ( QColor ( 18, 23, 54, 103 ) );
-                for ( int j = 0; j < 3; ++j )
-                    p.drawEllipse ( ( i * 91 + j * 128 ) % 223 - 193, 68 + j * 25, 315, 250 );
-                p.end ();
-                artwork.insert ( image, icon );
-            }
+                artwork.insert ( image, albumImage ( i ) );
             SpotifyItem
                 song{ titles[ i ], "Astra Studio", "潮间带", "spotify:track:" + key, image, 124000 + i * 11100 };
             song.albumUri = album;
@@ -556,40 +560,7 @@ private slots:
         auto art = [ & ] ( int i )
         {
             const QString url = "fixture:cover/" + QString::number ( i );
-            QImage        image ( 360, 360, QImage::Format_RGB32 );
-            QPainter      p ( &image );
-            p.setRenderHint ( QPainter::Antialiasing );
-            const int       hue = ( 176 + i * 47 ) % 360;
-            QLinearGradient g ( 30, 0, 240, 360 );
-            g.setColorAt ( 0, QColor::fromHsv ( ( hue + 35 ) % 360, 163, 60 ) );
-            g.setColorAt ( .58, QColor::fromHsv ( hue, 140, 188 ) );
-            g.setColorAt ( 1, QColor::fromHsv ( ( hue + 324 ) % 360, 95, 253 ) );
-            p.fillRect ( image.rect (), g );
-            p.setPen ( Qt::NoPen );
-            p.setBrush ( QColor ( 255, 246, 202, 224 ) );
-            if ( i < 10 )
-            {
-                p.drawEllipse ( 96 + ( i * 71 ) % 119, 50 + ( i * 27 ) % 75, 108, 108 );
-                for ( int j = 0; j < 5; ++j )
-                {
-                    p.setBrush ( QColor::fromHsv ( ( hue + 16 + j * 8 ) % 360, 163, 190 - 31 * j, 195 ) );
-                    p.drawEllipse ( ( i * 419 + j * 90 ) % 510 - 550, 134 + j * 37, 921, 738 );
-                }
-            }
-            else
-            {
-                p.translate ( 180, 180 );
-                p.rotate ( ( i - 10 ) * 31 - 26 );
-                for ( int j = 0; j < 8; ++j )
-                {
-                    p.setBrush ( QColor::fromHsv ( ( hue + 18 * j ) % 360, 100, 218 - 17 * j, 206 ) );
-                    p.drawRoundedRect ( -198 + 28 * j, -117 + 10 * j, 252 - 17 * j, 220 - 15 * j, 40, 40 );
-                }
-                p.setBrush ( QColor ( 255, 248, 220 ) );
-                p.drawEllipse ( 39, -28, 56, 56 );
-            }
-            p.end ();
-            covers.insert ( url, image );
+            covers.insert ( url, i < 10 ? artistImage ( i ) : albumImage ( i - 10 ) );
             return url;
         };
         for ( int i = 0; i < 10; ++i )
@@ -855,39 +826,8 @@ private slots:
         for ( int i = 0; i < 10; ++i )
         {
             const QString photo = "fixture:portrait" + key ( i + 1 ), image = "fixture:album" + key ( i + 1 );
-            QImage        avatar ( 300, 300, QImage::Format_RGB32 );
-            QPainter      p ( &avatar );
-            p.setRenderHint ( QPainter::Antialiasing );
-            const int       hue = ( i * 39 + 183 ) % 360;
-            QLinearGradient gradient ( 0, 12, 235, 298 );
-            gradient.setColorAt ( 0, QColor::fromHsv ( hue, 124, 200 ) );
-            gradient.setColorAt ( 1, QColor::fromHsv ( ( hue + 60 ) % 360, 150, 90 ) );
-            p.fillRect ( avatar.rect (), gradient );
-            p.setPen ( Qt::NoPen );
-            p.setBrush ( QColor::fromHsv ( ( hue + 35 ) % 360, 80, 238 ) );
-            p.drawEllipse ( 75, 48, 150, 150 );
-            p.drawEllipse ( 10, 176, 280, 280 );
-            p.end ();
-            art.insert ( photo, avatar );
-            QImage cover ( 360, 360, QImage::Format_RGB32 );
-            p.begin ( &cover );
-            p.setRenderHint ( QPainter::Antialiasing );
-            QLinearGradient sky ( 0, 0, 0, 360 );
-            sky.setColorAt ( 0, QColor::fromHsv ( ( i * 53 + 192 ) % 360, 170, 125 ) );
-            sky.setColorAt ( .72, QColor::fromHsv ( ( i * 35 + 23 ) % 360, 98, 244 ) );
-            sky.setColorAt ( 1, QColor::fromHsv ( ( i * 49 + 132 ) % 360, 162, 95 ) );
-            p.fillRect ( cover.rect (), sky );
-            p.setPen ( Qt::NoPen );
-            p.setBrush ( QColor ( 250, 230, 167, 220 ) );
-            const int size = 40 + ( i * 31 ) % 100;
-            p.drawEllipse ( 72 + ( i * 125 ) % 140, 62 + ( i * 42 ) % 116, size, size );
-            for ( int k = 0; k < 5; ++k )
-            {
-                p.setBrush ( QColor ( 13, 30, 47, 91 + k * 20 ) );
-                p.drawEllipse ( ( i * 97 + k * 267 ) % 435 - 372, 172 + k * 35, 630, 370 );
-            }
-            p.end ();
-            art.insert ( image, i == 0 ? Playback::sampleCover () : cover );
+            art.insert ( photo, artistImage ( i == 0 ? 1 : i == 1 ? 0 : i ) );
+            art.insert ( image, albumImage ( i ) );
             people.items << SpotifyItem{ artists[ i ], {}, {}, "spotify:artist:" + key ( i + 1 ), photo };
             SpotifyItem album{ albums[ i ], artists[ 0 ], {}, "spotify:album:" + key ( i + 1 ), image };
             album.artists     = { { artists[ 0 ], primary } };
