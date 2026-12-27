@@ -1,6 +1,7 @@
 #include "window.h"
 
 #include <cstdio>
+#include <iterator>
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QDir>
@@ -12,6 +13,7 @@
 // clang-format off
 #include <windows.h>
 #include <shellapi.h>
+#include <psapi.h>
 // clang-format on
 #ifdef __MINGW32__
 extern "C"
@@ -19,6 +21,25 @@ extern "C"
     int _dowildcard = 0;
 }
 #endif
+
+// Qt initializes these three mapped libraries on the way to the first frame.
+// Batch the cold page reads. The loader can fault them in normally if ignored.
+static void prepareQtPages ()
+{
+    constexpr const wchar_t* names[] = { L"Qt6Core.dll", L"Qt6Gui.dll", L"Qt6Widgets.dll" };
+    WIN32_MEMORY_RANGE_ENTRY ranges[ std::size ( names ) ];
+    ULONG_PTR                count   = 0;
+    const auto               process = GetCurrentProcess ();
+    for ( const auto* name : names )
+    {
+        const auto module = GetModuleHandleW ( name );
+        MODULEINFO info{};
+        if ( module && GetModuleInformation ( process, module, &info, sizeof ( info ) ) )
+            ranges[ count++ ] = { info.lpBaseOfDll, info.SizeOfImage };
+    }
+    if ( count )
+        PrefetchVirtualMemory ( process, count, ranges, 0 );
+}
 #endif
 
 int main ( int argc, char** argv )
@@ -31,6 +52,7 @@ int main ( int argc, char** argv )
     }
 #endif
 #ifdef Q_OS_WIN
+    prepareQtPages ();
     // MinGW can replace non-ACP characters with '?' and expand them as
     // wildcards before main. Both narrow argv and argc may already be wrong.
     QStringList original;
