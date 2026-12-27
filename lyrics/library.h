@@ -5,6 +5,7 @@
 
 #include <lyricslookup.h>
 #include <memory>
+#include <playlistwriter.h>
 #include <QMap>
 #include <spotifyclient.h>
 
@@ -111,7 +112,7 @@ private:
         QMap<int, SpotifyPage> pages;
         QString                term, error;
         int                    row = -1, scroll = 0;
-        int                    movedTo = -1;
+        int                    focusPosition = -1, focusScroll = 0;
         int                    nextMissing () const;
         int                    loaded () const;
         bool                   filtering () const
@@ -186,8 +187,14 @@ private:
     QPushButton *               newPlaylist = nullptr, *addPlaylist = nullptr;
     QPushButton *               editDetails = nullptr, *moveTrack = nullptr;
     void                        updatePlaylistActions ( const SpotifyItem& song );
-    void                        managePlaylist ( SpotifyItem target, SpotifyItem song = {}, int step = 0 );
-    void                        renamePlaylist ( const SpotifyItem& target );
+    using ItemAction = PlaylistWriter::ItemAction;
+    void managePlaylist (
+        SpotifyItem target,
+        SpotifyItem song   = {},
+        int         step   = 0,
+        ItemAction  action = ItemAction::Move
+    );
+    void renamePlaylist ( const SpotifyItem& target );
     struct AlbumAction
     {
         QString icon, label, hint;

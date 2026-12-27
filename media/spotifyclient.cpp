@@ -572,7 +572,7 @@ struct SpotifyClient::Impl
                      && ( !status || status == 408 || status >= 500
                           || ( status >= 200 && status < 300
                                && ( reply->error () != QNetworkReply::NoError
-                                    || ( verb == "PUT" && status != 200 ) ) ) ) )
+                                    || ( ( verb == "PUT" || verb == "DELETE" ) && status != 200 ) ) ) ) )
                 {
                     uncertain ();
                     return;

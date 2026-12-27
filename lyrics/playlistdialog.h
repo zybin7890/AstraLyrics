@@ -38,23 +38,30 @@ class PlaylistEditor final : public QDialog
 {
 public:
     using QDialog::QDialog;
-    void setup ( PlaylistWriter& session, const SpotifyItem& playlist, const SpotifyItem& song = {}, int step = 0 );
+    void setup (
+        PlaylistWriter&            session,
+        const SpotifyItem&         playlist,
+        const SpotifyItem&         song      = {},
+        int                        step      = 0,
+        PlaylistWriter::ItemAction operation = PlaylistWriter::ItemAction::Move
+    );
     void reject () override;
     int  destination () const;
 
 private:
-    PlaylistWriter* writer = nullptr;
-    SpotifyItem     list, item;
-    int             step   = 0;
-    bool            filled = false;
-    QWidget*        form;
-    QLabel *        subject, *feedback, *counter = nullptr, *origin = nullptr;
-    QString         originalDescription;
-    QLineEdit *     name = nullptr, *position = nullptr;
-    QPlainTextEdit* description = nullptr;
-    QPushButton *   secret = nullptr, *publish = nullptr, *submit, *cancel;
-    void            render ();
-    void            updateActions ();
-    void            confirm ();
+    PlaylistWriter*            writer = nullptr;
+    SpotifyItem                list, item;
+    PlaylistWriter::ItemAction operation;
+    int                        step   = 0;
+    bool                       filled = false;
+    QWidget*                   form;
+    QLabel *                   subject, *feedback, *counter = nullptr, *origin = nullptr;
+    QString                    originalDescription;
+    QLineEdit *                name = nullptr, *position = nullptr;
+    QPlainTextEdit*            description = nullptr;
+    QPushButton *              secret = nullptr, *publish = nullptr, *submit, *cancel;
+    void                       render ();
+    void                       updateActions ();
+    void                       confirm ();
 };
 } // namespace Lyrics

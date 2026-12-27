@@ -28,7 +28,8 @@ namespace Lyrics
 {
 namespace
 {
-using State = PlaylistWriter::State;
+using State      = PlaylistWriter::State;
+using ItemAction = PlaylistWriter::ItemAction;
 class DestinationRow final : public QStyledItemDelegate
 {
 public:
@@ -497,15 +498,22 @@ void PlaylistDialog::reject ()
         QDialog::reject ();
 }
 
-void PlaylistEditor::setup ( PlaylistWriter& session, const SpotifyItem& playlist, const SpotifyItem& song, int shift )
+void PlaylistEditor::setup (
+    PlaylistWriter&    session,
+    const SpotifyItem& playlist,
+    const SpotifyItem& song,
+    int                shift,
+    ItemAction         change
+)
 {
-    writer            = &session;
-    list              = playlist;
-    item              = song;
-    step              = shift;
-    const bool moving = !song.uri.isEmpty ();
+    writer              = &session;
+    list                = playlist;
+    item                = song;
+    step                = shift;
+    operation           = change;
+    const bool removing = operation == ItemAction::Remove;
     setObjectName ( "playlistEditor" );
-    setWindowTitle ( moving ? "移动曲目" : "编辑歌单" );
+    setWindowTitle ( removing ? "从歌单移除" : !song.uri.isEmpty () ? "移动曲目" : "编辑歌单" );
     configure ( this );
     auto*      root        = new QVBoxLayout ( this );
     const bool shortScreen = screen ()->availableGeometry ().height () < 450;
@@ -534,7 +542,7 @@ void PlaylistEditor::setup ( PlaylistWriter& session, const SpotifyItem& playlis
     fields->setContentsMargins ( 0, 0, 0, 0 );
     fields->setSpacing ( 8 );
     root->addWidget ( form );
-    if ( !moving )
+    if ( song.uri.isEmpty () )
     {
         name = field ( form, "playlistName", "歌单名称" );
         fields->addWidget ( name );
@@ -605,6 +613,9 @@ void PlaylistEditor::setup ( PlaylistWriter& session, const SpotifyItem& playlis
         }
         row->addLayout ( caption, 1 );
         fields->addWidget ( card );
+    }
+    if ( !song.uri.isEmpty () && !removing )
+    {
         auto* line = new QHBoxLayout;
         line->addWidget ( new QLabel ( "移动到" ) );
         line->addStretch ();
@@ -697,6 +708,11 @@ void PlaylistEditor::setup ( PlaylistWriter& session, const SpotifyItem& playlis
     auto* footer = new QHBoxLayout;
     cancel       = button ( this, "playlistCancel", "取消" );
     submit       = button ( this, "playlistSubmit", "保存修改" );
+    if ( removing )
+        submit->setStyleSheet (
+            "QPushButton#playlistSubmit:enabled{background:#ffac99;color:#361912;}"
+            "QPushButton#playlistSubmit:enabled:hover{background:#ffc0b3;}"
+        );
     submit->setToolTip ( "确认    Ctrl+Enter" );
     footer->addStretch ();
     footer->addWidget ( cancel );
@@ -704,15 +720,12 @@ void PlaylistEditor::setup ( PlaylistWriter& session, const SpotifyItem& playlis
     root->addLayout ( footer );
     connect ( submit, &QPushButton::clicked, this, &PlaylistEditor::confirm );
     connect ( cancel, &QPushButton::clicked, this, &PlaylistEditor::reject );
-    connect (
-        new QShortcut ( QKeySequence ( "Ctrl+Return" ), this ),
-        &QShortcut::activated,
-        submit,
-        &QPushButton::click
-    );
+    auto* confirmKey = new QShortcut ( QKeySequence ( "Ctrl+Return" ), this );
+    confirmKey->setAutoRepeat ( false );
+    connect ( confirmKey, &QShortcut::activated, submit, &QPushButton::click );
     connect ( writer, &PlaylistWriter::changed, this, &PlaylistEditor::render );
     form->hide ();
-    writer->manage ( list.uri, item );
+    writer->manage ( list.uri, item, operation );
 }
 
 int PlaylistEditor::destination () const
@@ -735,8 +748,8 @@ void PlaylistEditor::render ()
     {
         const auto& data = writer->destination ();
         subject->setText (
-            position ? subject->fontMetrics ().elidedText ( data.playlist.title, Qt::ElideRight, width () - 44 )
-                     : QStringLiteral ( "歌单名称" )
+            !name ? subject->fontMetrics ().elidedText ( data.playlist.title, Qt::ElideRight, width () - 44 )
+                  : QStringLiteral ( "歌单名称" )
         );
         subject->setToolTip ( data.playlist.title );
         if ( position )
@@ -747,7 +760,7 @@ void PlaylistEditor::render ()
             position->setValidator ( new QIntValidator ( 1, data.count, position ) );
             position->setText ( QString::number ( qBound ( 1, item.position + step + 1, data.count ) ) );
         }
-        else
+        else if ( name )
         {
             name->setMaxLength ( qMax ( 100, int ( data.playlist.title.size () ) ) );
             name->setText ( data.playlist.title );
@@ -760,19 +773,21 @@ void PlaylistEditor::render ()
         }
         filled = true;
         form->show ();
-        auto* focus = position ? position : name;
-        QTimer::singleShot (
-            0,
-            focus,
-            [ focus ]
-            {
-                focus->setFocus ( Qt::OtherFocusReason );
-                focus->selectAll ();
-            }
-        );
+        if ( auto* focus = position ? position : name )
+            QTimer::singleShot (
+                0,
+                focus,
+                [ focus ]
+                {
+                    focus->setFocus ( Qt::OtherFocusReason );
+                    focus->selectAll ();
+                }
+            );
+        else
+            cancel->setFocus ( Qt::OtherFocusReason );
     }
     const bool terminal = stage == State::Blocked || stage == State::Uncertain;
-    form->setVisible ( filled && !terminal );
+    form->setVisible ( operation == ItemAction::Remove || ( filled && !terminal ) );
     form->setEnabled ( writer->editable () );
     cancel->setEnabled ( stage != State::Sending );
     cancel->setText ( terminal ? "关闭" : "取消" );
@@ -804,7 +819,13 @@ void PlaylistEditor::updateActions ()
     const auto& data = writer->destination ();
     QString     hint, action;
     bool        valid = false;
-    if ( position )
+    if ( operation == ItemAction::Remove )
+    {
+        valid  = true;
+        action = "确认移除";
+        hint   = QStringLiteral ( "这首歌只出现在第 %1 项，移除不影响收藏。" ).arg ( item.position + 1 );
+    }
+    else if ( position )
     {
         const int end = destination ();
         valid         = end >= 0 && end < data.count && end != item.position;
@@ -831,7 +852,11 @@ void PlaylistEditor::updateActions ()
                                        : "仅你和受邀者可见。";
     }
     if ( valid && writer->needsGrant ( data.published ) )
+    {
+        if ( operation == ItemAction::Remove )
+            hint += '\n';
         hint += data.published ? "需授权修改当前公开歌单。" : "需授权修改当前私密歌单。";
+    }
     feedback->setText ( hint );
     feedback->setStyleSheet ( "color:#abc5b9;" );
     submit->setEnabled ( writer->editable () && valid );
@@ -845,7 +870,9 @@ void PlaylistEditor::updateActions ()
 void PlaylistEditor::confirm ()
 {
     if ( !filled )
-        writer->manage ( list.uri, item );
+        writer->manage ( list.uri, item, operation );
+    else if ( operation == ItemAction::Remove )
+        writer->removeItem ();
     else if ( position )
         writer->moveItem ( destination () );
     else

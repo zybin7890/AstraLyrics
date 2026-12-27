@@ -24,7 +24,11 @@
 
 要[调整曲目顺序](https://developer.spotify.com/personal/documentation/web-api/reference/reorder-or-replace-playlists-items)，选中曲目后按 Ctrl+Shift+M，或右键选择“移动曲目”。输入目标位置，也可直接选首位或末位。按 Alt+↑ 或 Alt+↓ 会预填相邻位置，仍需确认。筛选时显示的是整份歌单中的真实位置，含界面跳过的不可用条目。同一首歌出现多次时，只移动选中的那一项。
 
-普通登录不申请歌单写入权限。确认创建、添加、编辑或移动时，才按[公开或私密状态](https://developer.spotify.com/personal/documentation/web-api/concepts/playlists)请求相应权限。修改现有歌单时按修改前的状态授权。请在浏览器中使用同一个 Spotify 账户。写入授权仅在本次运行中保留，到期后需要再次授权。若歌单已在别处更新，或未收到 Spotify 的确认，请重新打开编辑窗口核对资料，或按 F5 刷新曲目顺序。程序不会自动重发修改。
+打开自己创建的非协作歌单，右键点击歌曲，选择“从歌单移除”，或在列表中选中歌曲按 Delete。核对歌名、歌单和位置后点“确认移除”，按 Esc 可取消。移除仅影响这份歌单，收藏不变。
+
+Spotify 的[移除接口](https://developer.spotify.com/personal/documentation/web-api/reference/remove-items-playlist)使用歌曲地址。程序会逐页核对整份歌单，即使你只查看了筛选结果。如果同一地址出现多次，窗口会提示另一项的位置，请在 Spotify 中处理。含本地文件、无法识别的条目或读取不完整的歌单也会停止操作。请避免同时在其他设备编辑，Spotify 可能合并并发修改。
+
+普通登录不申请歌单写入权限。确认创建、添加、编辑、移动或移除时，才按[公开或私密状态](https://developer.spotify.com/personal/documentation/web-api/concepts/playlists)请求相应权限。修改现有歌单时按修改前的状态授权。请在浏览器中使用同一个 Spotify 账户。写入授权仅在本次运行中保留，到期后需要再次授权。若歌单已在别处更新，或未收到 Spotify 的确认，请重新打开编辑窗口核对资料，或按 F5 刷新歌单。程序不会自动重发修改。
 
 Spotify [个人版](https://developer.spotify.com/personal/documentation/web-api/concepts/access-tiers)供个人非商业项目使用。应用所有者需要 Premium，可在开发者面板中另加最多五位用户。[请求额度](https://developer.spotify.com/personal/documentation/web-api/concepts/rate-limits-personal)按开发者账户共享，遇到限流请按提示稍后再试。
 

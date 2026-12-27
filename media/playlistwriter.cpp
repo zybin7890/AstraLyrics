@@ -377,11 +377,12 @@ void PlaylistWriter::readTarget ( const QString& uri, std::function<void ( const
     );
 }
 
-void PlaylistWriter::manage ( const QString& playlist, const SpotifyItem& selection )
+void PlaylistWriter::manage ( const QString& playlist, const SpotifyItem& selection, ItemAction action )
 {
     if ( !editable () || !target.snapshot.isEmpty () )
         return;
-    if ( !validUri ( playlist, "playlist" )
+    removing = action == ItemAction::Remove;
+    if ( !validUri ( playlist, "playlist" ) || ( removing && !validUri ( selection.uri, "track" ) )
          || ( !selection.uri.isEmpty () && ( !validItem ( selection.uri ) || selection.position < 0 ) ) )
     {
         change ( State::Blocked, "无法确认歌单或曲目位置，请刷新歌单。" );
@@ -401,6 +402,16 @@ void PlaylistWriter::manage ( const QString& playlist, const SpotifyItem& select
                     {
                         target = list;
                         change ( State::Ready );
+                        return;
+                    }
+                    if ( removing )
+                    {
+                        if ( list.shared )
+                            change ( State::Blocked, "协作歌单可由多人同时编辑，请在 Spotify 中移除歌曲。" );
+                        else if ( source >= list.count )
+                            change ( State::Blocked, "曲目位置已变化，请刷新歌单后重新选择。" );
+                        else
+                            checkRemoval ( list, 0 );
                         return;
                     }
                     if ( source >= list.count || list.count < 2 )
@@ -434,6 +445,74 @@ void PlaylistWriter::manage ( const QString& playlist, const SpotifyItem& select
     );
 }
 
+void PlaylistWriter::checkRemoval ( const Target& list, int offset )
+{
+    // DELETE accepts a URI, not an occurrence. Check the complete raw playlist,
+    // including pages and entries the filtered view may never have shown.
+    change ( State::Checking, QStringLiteral ( "正在核对歌曲是否唯一…  %1 / %2" ).arg ( offset ).arg ( list.count ) );
+    get (
+        itemsPath ( list.playlist.uri ) + "?limit=100&offset=" + QString::number ( offset )
+            + "&additional_types=track,episode&fields=offset,next,total,items(is_local,item(uri,is_local))",
+        [ this, list, offset ] ( const QJsonObject& data )
+        {
+            const auto rows     = data.value ( "items" ).toArray ();
+            const auto nextPage = data.value ( "next" );
+            if ( data.value ( "offset" ).toInt ( -1 ) != offset || data.value ( "total" ).toInt ( -1 ) != list.count
+                 || rows.isEmpty () || rows.size () > 100 || rows.size () > list.count - offset
+                 || ( !nextPage.isNull () && !nextPage.isString () )
+                 || nextPage.toString ().isEmpty () != ( offset + rows.size () == list.count ) )
+            {
+                change ( State::Blocked, "无法核对完整歌单，未移除歌曲。请刷新后重试。" );
+                return;
+            }
+            for ( int i = 0; i < rows.size (); ++i )
+            {
+                const auto row  = rows.at ( i ).toObject ();
+                const auto song = row.value ( "item" ).toObject ();
+                const auto uri  = song.value ( "uri" ).toString ();
+                if ( row.value ( "is_local" ).toBool ( true ) || song.value ( "is_local" ).toBool ()
+                     || song.contains ( "linked_from" ) || !validItem ( uri ) )
+                {
+                    change ( State::Blocked, "歌单含本地或无法核实的曲目，请在 Spotify 中移除歌曲。" );
+                    return;
+                }
+                if ( offset + i == source && uri != track )
+                {
+                    change ( State::Blocked, "曲目位置已变化，请刷新歌单后重新选择。" );
+                    return;
+                }
+                if ( offset + i != source && uri == track )
+                {
+                    change (
+                        State::Blocked,
+                        QStringLiteral (
+                            "你选中的是第 %1 项，第 %2 项也是这首歌。\n请在 Spotify 中单独移除，避免误删。"
+                        )
+                            .arg ( source + 1 )
+                            .arg ( offset + i + 1 )
+                    );
+                    return;
+                }
+            }
+            const int end = offset + int ( rows.size () );
+            if ( end < list.count )
+            {
+                QTimer::singleShot (
+                    260,
+                    this,
+                    [ this, list, end ]
+                    {
+                        checkRemoval ( list, end );
+                    }
+                );
+                return;
+            }
+            target = list;
+            change ( State::Ready );
+        }
+    );
+}
+
 void PlaylistWriter::revise ( const QString& name, const QString& description, bool published )
 {
     if ( !editable () || target.snapshot.isEmpty () || source >= 0 )
@@ -458,7 +537,7 @@ void PlaylistWriter::revise ( const QString& name, const QString& description, b
 
 void PlaylistWriter::moveItem ( int destination )
 {
-    if ( !editable () || target.snapshot.isEmpty () || source < 0 || destination == source )
+    if ( removing || !editable () || target.snapshot.isEmpty () || source < 0 || destination == source )
         return;
     if ( destination < 0 || destination >= target.count )
     {
@@ -474,51 +553,60 @@ void PlaylistWriter::moveItem ( int destination )
     );
 }
 
+void PlaylistWriter::removeItem ()
+{
+    if ( !removing || !editable () || target.snapshot.isEmpty () || source < 0 )
+        return;
+    commit ( { { "items", QJsonArray{ QJsonObject{ { "uri", track } } } }, { "snapshot_id", target.snapshot } } );
+}
+
 void PlaylistWriter::commit ( QJsonObject changes )
 {
     authorize (
         [ this, changes ]
         {
             // Consent may have taken minutes. Compare the current version after
-            // consent and never replay a move against a newer list automatically.
+            // consent and never replay a change against a newer list automatically.
             change ( State::Checking, "正在核对歌单版本…" );
             readTarget (
                 target.playlist.uri,
                 [ this, changes ] ( const Target& fresh )
                 {
-                    const bool moving = source >= 0;
+                    const bool items = source >= 0;
                     if ( fresh.snapshot != target.snapshot || fresh.published != target.published
                          || fresh.shared != target.shared || fresh.count != target.count
                          || fresh.playlist.title != target.playlist.title || fresh.description != target.description )
                     {
                         change (
                             State::Blocked,
-                            moving ? "歌单已在别处更新，未移动曲目。请刷新后重试。"
-                                   : "歌单已在别处更新，未提交修改。请重新打开编辑窗口。"
+                            items ? "歌单已在别处更新，未提交修改。请刷新后重试。"
+                                  : "歌单已在别处更新，未提交修改。请重新打开编辑窗口。"
                         );
                         return;
                     }
-                    const auto path = playlistPath ( target.playlist.uri ) + ( moving ? "/items" : "" );
-                    change ( State::Sending, moving ? "正在移动曲目…" : "正在保存歌单…" );
+                    const auto path = playlistPath ( target.playlist.uri ) + ( items ? "/items" : "" );
+                    change ( State::Sending, removing ? "正在移除歌曲…" : items ? "正在移动曲目…" : "正在保存歌单…" );
                     backend.request (
-                        "PUT",
+                        removing ? "DELETE" : "PUT",
                         path,
                         changes,
                         permission ( target.published ),
                         [ self = QPointer ( this ),
                             this,
-                            moving,
+                            items,
                             changes ] ( const QJsonObject& result, const QString& error, bool uncertain )
                         {
                             if ( !self )
                                 return;
                             const auto snapshot = result.value ( "snapshot_id" ).toString ();
-                            if ( uncertain || ( error.isEmpty () && moving && snapshot.isEmpty () ) )
+                            if ( uncertain
+                                 || ( error.isEmpty () && items
+                                      && ( snapshot.isEmpty () || snapshot == target.snapshot ) ) )
                             {
                                 change (
                                     State::Uncertain,
-                                    moving ? "未收到 Spotify 确认。请先刷新歌单核对位置。"
-                                           : "未收到 Spotify 确认。请重新打开编辑窗口核对修改。"
+                                    items ? "未收到 Spotify 确认。请按 F5 刷新歌单核对结果。"
+                                          : "未收到 Spotify 确认。请重新打开编辑窗口核对修改。"
                                 );
                                 return;
                             }
@@ -527,8 +615,12 @@ void PlaylistWriter::commit ( QJsonObject changes )
                                 change ( State::Failed, error );
                                 return;
                             }
-                            if ( moving )
+                            if ( items )
+                            {
                                 target.snapshot = snapshot;
+                                if ( removing )
+                                    --target.count;
+                            }
                             else
                             {
                                 target.playlist.title = changes.value ( "name" ).toString ( target.playlist.title );
@@ -536,7 +628,7 @@ void PlaylistWriter::commit ( QJsonObject changes )
                                 target.published      = changes.value ( "public" ).toBool ( target.published );
                             }
                             emit written ( target.playlist, false );
-                            change ( State::Done, moving ? "已移动曲目" : "已保存歌单" );
+                            change ( State::Done, removing ? "已从歌单移除" : items ? "已移动曲目" : "已保存歌单" );
                         }
                     );
                 }

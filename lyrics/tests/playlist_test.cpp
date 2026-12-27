@@ -17,6 +17,7 @@ using namespace Lyrics;
 namespace
 {
 using State                    = PlaylistWriter::State;
+using ItemAction               = PlaylistWriter::ItemAction;
 const auto        account      = QStringLiteral ( "fixture-account" );
 const auto        privateScope = QStringLiteral ( "playlist-modify-private" );
 const auto        publicScope  = QStringLiteral ( "playlist-modify-public" );
@@ -74,6 +75,23 @@ QJsonObject page ( int offset = 0, QString uri = {}, bool more = false )
         { "items", rows },
         { "total", offset + int ( rows.size () ) + int ( more ) },
         { "next", more ? "ignored" : "" }
+    };
+}
+QJsonObject removalPage ( int offset, int count, int total, int selected = 52, int duplicate = -1 )
+{
+    QJsonArray rows;
+    for ( int i = offset; i < offset + count; ++i )
+    {
+        const auto uri = i == selected || i == duplicate
+                           ? song.uri
+                           : "spotify:track:" + QString::number ( i ).rightJustified ( 22, '0' );
+        rows.append ( QJsonObject{ { "is_local", false }, { "item", QJsonObject{ { "uri", uri } } } } );
+    }
+    return {
+        { "offset", offset },
+        { "total", total },
+        { "items", rows },
+        { "next", offset + count < total ? QJsonValue ( "untrusted" ) : QJsonValue ( QJsonValue::Null ) }
     };
 }
 struct Fixture
@@ -485,6 +503,168 @@ private slots:
         QCOMPARE ( f.posts, 1 );
         QVERIFY ( !panel.findChild<QPushButton*> ( "playlistSubmit" )->isVisible () );
         snapshot ( panel, "uncertain" );
+    }
+    void removeUniqueTrack ()
+    {
+        Fixture f;
+        QWidget parent;
+        parent.resize ( 354, 460 );
+        PlaylistEditor panel ( &parent );
+        PlaylistWriter writer ( f.api () );
+        QSignalSpy     written ( &writer, &PlaylistWriter::written );
+        panel.setup ( writer, SpotifyItem{ "沿海公路", {}, {}, playlist }, occurrence (), 0, ItemAction::Remove );
+        panel.show ();
+        QVERIFY ( QTest::qWaitForWindowExposed ( &panel ) );
+        auto data       = details ( true );
+        data[ "items" ] = QJsonObject{ { "total", 101 } };
+        f.open ( data );
+        QVERIFY ( f.path.contains ( "/items?limit=100&offset=0&" ) );
+        f.answer ( removalPage ( 0, 100, 101 ) );
+        QCOMPARE ( writer.state (), State::Checking );
+        writer.removeItem ();
+        QTRY_VERIFY ( f.pending );
+        QVERIFY ( f.path.startsWith ( "/playlists/" + playlist.section ( ':', 2 ) + "/items?limit=100&offset=100&" ) );
+        f.answer ( removalPage ( 100, 1, 101 ) );
+        QCOMPARE ( writer.state (), State::Ready );
+        QVERIFY ( panel.width () <= 354 && panel.height () <= 460 );
+        const auto hint = panel.findChild<QLabel*> ( "playlistFeedback" )->text ();
+        QVERIFY ( hint.contains ( "第 53 项" ) && hint.contains ( "公开" ) );
+        QVERIFY ( !panel.findChild<QLineEdit*> ( "playlistPosition" ) );
+        snapshot ( panel, "remove-narrow" );
+        QTest::keyClick ( &panel, Qt::Key_Return );
+        writer.moveItem ( 5 );
+        QCOMPARE ( f.prompts, 0 );
+        QCOMPARE ( f.posts, 0 );
+        click ( panel, "playlistSubmit" );
+        QCOMPARE ( f.identity, account );
+        QCOMPARE ( f.requested, publicScope );
+        f.authorize ();
+        QCOMPARE ( f.method, "GET" );
+        f.answer ( data );
+        QCOMPARE ( f.method, "DELETE" );
+        QCOMPARE ( f.path, "/playlists/" + playlist.section ( ':', 2 ) + "/items" );
+        QCOMPARE ( f.scope, publicScope );
+        const QJsonObject expected{
+            { "items", QJsonArray{ QJsonObject{ { "uri", song.uri } } } },
+            { "snapshot_id", "version-one" }
+        };
+        QCOMPARE ( f.body, expected );
+        writer.removeItem ();
+        QCOMPARE ( f.posts, 1 );
+        f.answer ( added );
+        QCOMPARE ( writer.destination ().count, 100 );
+        QCOMPARE ( writer.destination ().snapshot, "version-two" );
+        QCOMPARE ( written.count (), 1 );
+        QCOMPARE ( panel.result (), int ( QDialog::Accepted ) );
+    }
+    void refuseAmbiguousRemoval ()
+    {
+        for ( const auto data : { details ( false, false ), details ( false, true, true ) } )
+        {
+            Fixture        f;
+            PlaylistWriter writer ( f.api () );
+            writer.manage ( playlist, occurrence (), ItemAction::Remove );
+            f.open ( data );
+            QCOMPARE ( writer.state (), State::Blocked );
+            QVERIFY ( !f.pending );
+        }
+        auto malformed       = removalPage ( 0, 56, 56 );
+        auto rows            = malformed[ "items" ].toArray ();
+        rows[ 55 ]           = QJsonObject{ { "is_local", false }, { "item", QJsonValue::Null } };
+        malformed[ "items" ] = rows;
+        auto local           = removalPage ( 0, 56, 56 );
+        rows                 = local[ "items" ].toArray ();
+        rows[ 2 ] = QJsonObject{ { "is_local", true }, { "item", QJsonObject{ { "uri", "spotify:local:custom" } } } };
+        local[ "items" ]      = rows;
+        auto linked           = removalPage ( 0, 56, 56 );
+        rows                  = linked[ "items" ].toArray ();
+        auto entry            = rows.at ( 52 ).toObject ();
+        auto item             = entry[ "item" ].toObject ();
+        item[ "linked_from" ] = QJsonObject{ { "uri", "spotify:track:" + QString ( 22, 'L' ) } };
+        entry[ "item" ]       = item;
+        rows[ 52 ]            = entry;
+        linked[ "items" ]     = rows;
+        auto truncated        = removalPage ( 0, 55, 56 );
+        truncated.remove ( "next" );
+        for (
+            const auto data :
+            { malformed,
+                local,
+                linked,
+                truncated,
+                removalPage ( 0, 56, 56, 53 ),
+                removalPage ( 0, 56, 56, 52, 1 ),
+                removalPage ( 0, 56, 56, 52, 54 ) }
+        )
+        {
+            Fixture        f;
+            PlaylistWriter writer ( f.api () );
+            writer.manage ( playlist, occurrence (), ItemAction::Remove );
+            f.open ( details () );
+            f.answer ( data );
+            QCOMPARE ( writer.state (), State::Blocked );
+            writer.removeItem ();
+            QCOMPARE ( f.prompts, 0 );
+            QCOMPARE ( f.posts, 0 );
+        }
+        Fixture        f;
+        PlaylistEditor panel;
+        PlaylistWriter writer ( f.api () );
+        panel.setup ( writer, SpotifyItem{ "沿海公路", {}, {}, playlist }, occurrence (), 0, ItemAction::Remove );
+        panel.show ();
+        f.open ( details () );
+        f.answer ( removalPage ( 0, 53, 56 ) );
+        QTRY_VERIFY ( f.pending );
+        f.answer ( removalPage ( 53, 3, 56, 52, 55 ) );
+        QCOMPARE ( writer.state (), State::Blocked );
+        QVERIFY ( writer.message ().contains ( "第 56 项" ) );
+        QVERIFY ( !panel.findChild<QPushButton*> ( "playlistSubmit" )->isVisible () );
+        snapshot ( panel, "remove-duplicate" );
+        QTest::keyClick ( &panel, Qt::Key_Return, Qt::ControlModifier );
+        QCOMPARE ( f.prompts, 0 );
+        QCOMPARE ( f.posts, 0 );
+        click ( panel, "playlistCancel" );
+    }
+    void removalConsentAndConflicts ()
+    {
+        Fixture        f;
+        PlaylistWriter writer ( f.api () );
+        writer.manage ( playlist, occurrence (), ItemAction::Remove );
+        f.open ( details () );
+        f.answer ( removalPage ( 0, 56, 56 ) );
+        writer.removeItem ();
+        QCOMPARE ( f.requested, privateScope );
+        f.authorize ( "账户不一致" );
+        QCOMPARE ( writer.state (), State::Failed );
+        QCOMPARE ( f.posts, 0 );
+        writer.removeItem ();
+        f.authorize ();
+        auto changed             = details ();
+        changed[ "snapshot_id" ] = "later";
+        f.answer ( changed );
+        QCOMPARE ( writer.state (), State::Blocked );
+        QCOMPARE ( f.posts, 0 );
+        for ( const auto& reply : { QJsonObject{}, QJsonObject{ { "snapshot_id", "version-one" } }, added } )
+        {
+            Fixture one;
+            one.approved.insert ( privateScope );
+            PlaylistWriter session ( one.api () );
+            auto           item = occurrence ();
+            item.position       = 0;
+            auto list           = details ();
+            list[ "items" ]     = QJsonObject{ { "total", 1 } };
+            session.manage ( playlist, item, ItemAction::Remove );
+            one.open ( list );
+            one.answer ( removalPage ( 0, 1, 1, 0 ) );
+            session.removeItem ();
+            one.answer ( list );
+            QCOMPARE ( one.method, "DELETE" );
+            one.answer ( reply, {}, reply == added );
+            QCOMPARE ( session.state (), State::Uncertain );
+            session.removeItem ();
+            QCOMPARE ( one.posts, 1 );
+            QVERIFY ( !one.pending );
+        }
     }
     void newPrivatePlaylist ()
     {

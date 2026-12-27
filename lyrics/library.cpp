@@ -31,6 +31,7 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <spotifydata.h>
+#include <utility>
 
 namespace Lyrics
 {
@@ -2416,22 +2417,23 @@ void Library::viewTracks ( const SpotifyPage& page )
             listing = page;
             renderTracks ();
         }
-        if ( playlist.movedTo >= 0 )
+        if ( playlist.focusPosition >= 0 )
         {
             for ( int i = 0; i < page.items.size (); ++i )
-                if ( page.items[ i ].position == playlist.movedTo )
+                if ( page.items[ i ].position == playlist.focusPosition )
                 {
                     playlist.row    = i;
                     playlist.scroll = 0;
                     break;
                 }
             for ( int i = 0; i < listing.items.size (); ++i )
-                if ( listing.items[ i ].position == playlist.movedTo )
+                if ( listing.items[ i ].position == playlist.focusPosition )
                 {
-                    restoreRow ( i, 0 );
+                    restoreRow ( i, playlist.focusScroll );
                     break;
                 }
-            playlist.movedTo = -1;
+            playlist.focusPosition = -1;
+            playlist.focusScroll   = 0;
         }
         return;
     }
@@ -2910,6 +2912,22 @@ void Library::updatePlaylistActions ( const SpotifyItem& song )
         move ( "Ctrl+Shift+M", 0 );
         move ( "Alt+Up", -1 );
         move ( "Alt+Down", 1 );
+        auto* removeKey = new QShortcut ( QKeySequence ( Qt::Key_Delete ), results );
+        removeKey->setContext ( Qt::WidgetShortcut );
+        removeKey->setAutoRepeat ( false );
+        connect (
+            removeKey,
+            &QShortcut::activated,
+            this,
+            [ this ]
+            {
+                if ( active != Page::Playlist || !linked )
+                    return;
+                const auto song = listing.items.value ( results->currentRow () );
+                if ( song.position >= 0 && spotify_data::validUri ( song.uri, "track" ) )
+                    managePlaylist ( collection, song, 0, ItemAction::Remove );
+            }
+        );
     }
     if ( !newPlaylist )
         return;
@@ -2930,7 +2948,7 @@ void Library::updatePlaylistActions ( const SpotifyItem& song )
     resultActions->setSpacing ( add && width () < 530 ? 4 : -1 );
 }
 
-void Library::managePlaylist ( SpotifyItem target, SpotifyItem song, int step )
+void Library::managePlaylist ( SpotifyItem target, SpotifyItem song, int step, ItemAction action )
 {
     if ( !linked || !spotify_data::validUri ( target.uri, "playlist" ) )
         return;
@@ -2946,7 +2964,7 @@ void Library::managePlaylist ( SpotifyItem target, SpotifyItem song, int step )
                 panel.done ( QDialog::Rejected );
         }
     );
-    panel.setup ( *writer, target, song, step );
+    panel.setup ( *writer, target, song, step, action );
     panel.exec ();
     if ( !linked || writer->state () != PlaylistWriter::State::Done )
         return;
@@ -2957,23 +2975,45 @@ void Library::managePlaylist ( SpotifyItem target, SpotifyItem song, int step )
         emit notice ( "已保存歌单" );
         return;
     }
+    const bool removing = action == ItemAction::Remove;
+    const int  last     = qMax ( 0, writer->destination ().count - 1 );
     for ( auto& location : history )
     {
         if ( location.page == Page::Playlist && location.collection.uri == updated.uri )
         {
             location.pending = true;
             location.playlist.pages.clear ();
+            location.offset = qMin ( location.offset, last / 50 * 50 );
         }
     }
     if ( active == Page::Playlist && collection.uri == updated.uri )
     {
-        // A move can cross page boundaries. Retrieve the destination page
-        // first, keeping the search field and the moved occurrence in view.
-        playlist.movedTo = panel.destination ();
-        offset           = playlist.movedTo / 50 * 50;
+        // Refetch the affected page, retaining the filter and a neighbouring
+        // match if the selected song disappeared. The last page may now be empty.
+        playlist.focusPosition = panel.destination ();
+        if ( removing )
+        {
+            playlist.focusPosition = qMin ( song.position, last );
+            playlist.focusScroll   = results->verticalScrollBar ()->value ();
+            if ( playlist.filtering () )
+                for ( const auto& match : std::as_const ( listing.items ) )
+                {
+                    if ( match.position < song.position )
+                        playlist.focusPosition = match.position;
+                    else if ( match.position > song.position )
+                    {
+                        playlist.focusPosition = match.position - 1;
+                        break;
+                    }
+                }
+        }
+        offset = playlist.focusPosition / 50 * 50;
         reloadList->click ();
     }
-    emit notice ( QStringLiteral ( "已移到歌单第 %1 位" ).arg ( panel.destination () + 1 ) );
+    emit notice (
+        removing ? QStringLiteral ( "已从歌单移除" )
+                 : QStringLiteral ( "已移到歌单第 %1 位" ).arg ( panel.destination () + 1 )
+    );
 }
 
 void Library::renamePlaylist ( const SpotifyItem& target )
@@ -3321,6 +3361,19 @@ void Library::itemActions ( const SpotifyItem& item, const QPoint& where )
             QApplication::clipboard ()->setText ( item.uri );
         }
     );
+    if ( linked && active == Page::Playlist && item.position >= 0 && track )
+    {
+        menu.addSeparator ();
+        menu.addAction (
+                actionIcon ( "minus" ),
+                QStringLiteral ( "从歌单移除…\tDelete" ),
+                this,
+                [ this, item, list = collection ]
+                {
+                    managePlaylist ( list, item, 0, ItemAction::Remove );
+                }
+        )->setObjectName ( "menuRemoveTrack" );
+    }
     menu.exec ( where );
 }
 } // namespace Lyrics

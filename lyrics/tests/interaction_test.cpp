@@ -1278,6 +1278,7 @@ private slots:
         };
         keyboard ( Qt::Key_F2, Qt::NoModifier, "编辑歌单" );
         keyboard ( Qt::Key_M, Qt::ControlModifier | Qt::ShiftModifier, "移动曲目" );
+        keyboard ( Qt::Key_Delete, Qt::NoModifier, "从歌单移除" );
         QCOMPARE ( library->page (), Library::Page::Playlist );
         main->resize ( 1150, 754 );
         main->activateWindow ();
@@ -1329,6 +1330,7 @@ private slots:
         const auto filteredTop = rows->visualItemRect ( rows->currentItem () ).top ();
         snapshot ( *main, "30-playlist-filter" );
         keyboard ( Qt::Key_Up, Qt::AltModifier, "移动曲目" );
+        keyboard ( Qt::Key_Delete, Qt::NoModifier, "从歌单移除" );
         QCOMPARE ( rows->currentRow (), 13 );
         browse ( "showAlbum" );
         QVERIFY ( !field->isVisible () );
@@ -1368,6 +1370,7 @@ private slots:
         QCOMPARE ( rows->verticalScrollBar ()->value (), filtered );
         QCOMPARE ( rows->visualItemRect ( rows->currentItem () ).top (), filteredTop );
         menuOffers ( "menuMoveTrack", "35-playlist-move-menu" );
+        menuOffers ( "menuRemoveTrack", "36-playlist-remove-menu" );
         bool offered = false;
         QTimer::singleShot (
             60,

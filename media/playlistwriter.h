@@ -41,6 +41,11 @@ public:
         Duplicate,
         Done
     };
+    enum class ItemAction
+    {
+        Move,
+        Remove
+    };
     explicit PlaylistWriter ( Backend backend, QObject* parent = nullptr );
     State state () const
     {
@@ -72,9 +77,10 @@ public:
     void loadMore ();
     void create ( const QString& name, const QString& description, bool published, const QString& item = {} );
     void add ( const QString& playlist, const QString& item );
-    void manage ( const QString& playlist, const SpotifyItem& selection = {} );
+    void manage ( const QString& playlist, const SpotifyItem& selection = {}, ItemAction action = ItemAction::Move );
     void revise ( const QString& name, const QString& description, bool published );
     void moveItem ( int destination ); // Absolute zero-based position after the move.
+    void removeItem ();
 signals:
     void changed ();
     void written ( const SpotifyItem& playlist, bool created );
@@ -85,14 +91,16 @@ private:
     Target         target;
     State          stage = State::Ready;
     QString        feedback, owner, account, track;
-    int            next   = 0;
-    int            source = -1;
-    bool           made   = false;
+    int            next     = 0;
+    int            source   = -1;
+    bool           made     = false;
+    bool           removing = false;
     static QString permission ( bool published );
     void           change ( State value, const QString& message = {} );
     void           identify ( std::function<void ()> then );
     void           get ( const QString& path, std::function<void ( const QJsonObject& )> done );
     void           inspect ( int offset );
+    void           checkRemoval ( const Target& list, int offset );
     void           authorize ( std::function<void ()> send );
     void           submit ( const QJsonObject& details = {} );
     void           readTarget ( const QString& uri, std::function<void ( const Target& )> done );
