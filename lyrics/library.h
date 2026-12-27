@@ -230,23 +230,24 @@ private:
         const Location*    restore   = nullptr,
         const SpotifyPage* fromShare = nullptr
     );
-    void viewTracks ( const SpotifyPage& page );
-    void renderTracks ( int first = 0 );
-    void refreshSelection ();
-    void updateHeader ();
-    void playContext ( const SpotifyItem& item, int position = -1 );
-    void openAlbum ( const SpotifyItem& song );
-    void enqueue ( const SpotifyItem& song );
-    void viewMatches ( const QList<LyricMatch>& items, const QString& error );
-    void activateRow ( int row );
-    void viewMenu ( const QPoint& pos );
-    void layoutHome ();
-    void adjustBrowser ();
-    void showInfo ( const QString& text );
-    void receiveCover ( const QString& url, const QImage& image );
-    void loadCovers ();
-    void displayShelf ( bool recent, const QList<SpotifyItem>& items );
-    void playItem ( const SpotifyItem& item );
-    void itemActions ( const SpotifyItem& item, const QPoint& where );
+    void    viewTracks ( const SpotifyPage& page );
+    void    renderTracks ( int first = 0 );
+    void    refreshSelection ();
+    QString releaseSummary ( bool compact ) const;
+    void    updateHeader ();
+    void    playContext ( const SpotifyItem& item, int position = -1 );
+    void    openAlbum ( const SpotifyItem& song );
+    void    enqueue ( const SpotifyItem& song );
+    void    viewMatches ( const QList<LyricMatch>& items, const QString& error );
+    void    activateRow ( int row );
+    void    viewMenu ( const QPoint& pos );
+    void    layoutHome ();
+    void    adjustBrowser ();
+    void    showInfo ( const QString& text );
+    void    receiveCover ( const QString& url, const QImage& image );
+    void    loadCovers ();
+    void    displayShelf ( bool recent, const QList<SpotifyItem>& items );
+    void    playItem ( const SpotifyItem& item );
+    void    itemActions ( const SpotifyItem& item, const QPoint& where );
 };
 } // namespace Lyrics

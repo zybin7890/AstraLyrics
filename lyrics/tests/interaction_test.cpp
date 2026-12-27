@@ -956,6 +956,9 @@ private slots:
         QVERIFY ( rows->viewport ()->rect ().contains ( rows->visualItemRect ( rows->item ( 0 ) ) ) );
         QVERIFY ( rows->visualItemRect ( rows->item ( 1 ) ).right () < rows->viewport ()->width () );
         QVERIFY ( component ( "releaseGroup4" )->isVisible () );
+        QVERIFY ( status->text ().contains ( "18 张唱片" ) );
+        QVERIFY ( status->text ().contains ( "第 1 页" ) );
+        QVERIFY ( status->toolTip ().contains ( "艺人" ) );
         snapshot ( *main, "27-artist-narrow" );
         browse ( "openResult" );
         deliver ( music );

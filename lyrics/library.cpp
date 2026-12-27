@@ -610,9 +610,20 @@ QIcon artIcon ( const QImage& img, int n, qreal radius )
     drawCover ( p, QRectF ( 0, 0, n, n ), coverSquare ( img, 2 * n ), radius, false );
     return QIcon ( pix );
 }
-QIcon catalogIcon ( const QImage& img, int size )
+QIcon catalogIcon ( const QImage& img, int size, qreal radius = 0 )
 {
-    auto pix = QPixmap::fromImage ( img.scaled ( size * 2, size * 2, Qt::KeepAspectRatio, Qt::SmoothTransformation ) );
+    const auto scaled = img.scaled ( size * 2, size * 2, Qt::KeepAspectRatio, Qt::SmoothTransformation );
+    if ( radius > 0 && !scaled.isNull () )
+    {
+        QPixmap pix ( scaled.size () );
+        pix.fill ( Qt::transparent );
+        QPainter painter ( &pix );
+        drawCover ( painter, pix.rect (), scaled, radius * 2, false );
+        painter.end ();
+        pix.setDevicePixelRatio ( 2 );
+        return QIcon ( pix );
+    }
+    auto pix = QPixmap::fromImage ( scaled );
     pix.setDevicePixelRatio ( 2 );
     return QIcon ( pix );
 }
@@ -821,7 +832,10 @@ Library::Library ( Playback& player, QSettings& settings, Style& s, QWidget* par
     reloadList->setToolTip ( QStringLiteral ( "刷新列表    F5" ) );
     reloadList->setAccessibleName ( QStringLiteral ( "刷新列表" ) );
     reloadList->setFixedSize ( 38, 38 );
-    reloadList->setStyleSheet ( "QPushButton { border-radius:18px; padding:0; }" );
+    reloadList->setStyleSheet (
+        "QPushButton { border-radius:19px; padding:0; outline:0; }"
+        "QPushButton:focus { border:2px solid #8ce6c5; }"
+    );
     external = new QPushButton ( actionIcon ( "external-link" ), {}, browser );
     external->setObjectName ( "collectionLink" );
     external->setFixedSize ( 38, 38 );
@@ -858,7 +872,7 @@ Library::Library ( Playback& player, QSettings& settings, Style& s, QWidget* par
         chip->setFixedHeight ( 33 );
         chip->setStyleSheet (
             "QPushButton {background:#293436; border:1px solid #3c4646; padding:0 9px; border-radius:16px; "
-            "font-size:13px;}"
+            "font-size:13px; outline:0;}"
             "QPushButton:hover {background:#425050;} QPushButton:checked {background:#edf7ef; color:#132019; "
             "border-color:#edf7ef;}"
             "QPushButton:focus {border:2px solid #5ae9a2;}"
@@ -1930,6 +1944,18 @@ void Library::navigate (
         focusSearch ();
 }
 
+QString Library::releaseSummary ( bool compact ) const
+{
+    QStringList info;
+    if ( !compact && active == Page::Artist )
+        info << QStringLiteral ( "艺人" ) << groups[ int ( group ) ]->accessibleName ();
+    if ( listing.total >= 0 )
+        info << QStringLiteral ( "%1 张唱片" ).arg ( listing.total );
+    if ( offset > 0 || listing.nextOffset > offset )
+        info << QStringLiteral ( "第 %1 页" ).arg ( offset / ( active == Page::Artist ? 10 : 50 ) + 1 );
+    return info.join ( compact ? QStringLiteral ( " · " ) : QStringLiteral ( "   ·   " ) );
+}
+
 void Library::updateHeader ()
 {
     QString title;
@@ -2000,6 +2026,9 @@ void Library::updateHeader ()
     if ( !status->toolTip ().isEmpty () )
     {
         QString info = status->toolTip ();
+        if ( active == Page::Artist && status->fontMetrics ().horizontalAdvance ( info ) > room
+             && ( listing.total >= 0 || offset > 0 || listing.nextOffset > offset ) )
+            info = releaseSummary ( true );
         if ( active == Page::Playlist && width () < 530 && !playlist.filtering () && !listing.items.isEmpty ()
              && listing.items.first ().position >= 0 && listing.items.last ().position >= 0 && listing.total > 0 )
             info = QStringLiteral ( "第 %1–%2 项  ·  共 %3 项" )
@@ -2328,7 +2357,7 @@ void Library::receiveCover ( const QString& url, const QImage& image )
     }
     if ( active != Page::Shared && ( collection.imageUrl == url || listing.current.imageUrl == url ) )
     {
-        collectionImage = catalogIcon ( image, 100 );
+        collectionImage = catalogIcon ( image, 100, 10 );
         collectionArt->setPixmap ( collectionImage.pixmap ( collectionArt->size (), devicePixelRatioF () ) );
     }
     const auto& songs = listing.items;
@@ -2343,7 +2372,8 @@ void Library::receiveCover ( const QString& url, const QImage& image )
                 active == Page::Shared ? 320
                 : songs[ i ].uri.startsWith ( "spotify:album:" ) || songs[ i ].uri.startsWith ( "spotify:artist:" )
                     ? 220
-                    : 48
+                    : 48,
+                active == Page::Shared ? 14 : 0
             );
         results->item ( i )->setIcon ( small );
     }
@@ -2574,14 +2604,7 @@ void Library::renderTracks ( int first )
     }
     else if ( active == Page::Artist || active == Page::SavedAlbums )
     {
-        QStringList info;
-        if ( active == Page::Artist )
-            info << QStringLiteral ( "艺人" ) << groups[ int ( group ) ]->accessibleName ();
-        if ( listing.total >= 0 )
-            info << QStringLiteral ( "%1 张唱片" ).arg ( listing.total );
-        if ( offset > 0 || listing.nextOffset > offset )
-            info << QStringLiteral ( "第 %1 页" ).arg ( offset / ( active == Page::Artist ? 10 : 50 ) + 1 );
-        showInfo ( info.join ( QStringLiteral ( "   ·   " ) ) );
+        showInfo ( releaseSummary ( false ) );
         status->setToolTip ( status->text () );
     }
     else if ( songs.isEmpty () )
