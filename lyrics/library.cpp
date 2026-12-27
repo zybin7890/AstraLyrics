@@ -1567,7 +1567,8 @@ void Library::adjustBrowser ()
     scope->setItemText ( Albums, compact ? QStringLiteral ( "专辑" ) : QStringLiteral ( "Spotify 专辑" ) );
     scope->setItemText ( Artists, compact ? QStringLiteral ( "艺人" ) : QStringLiteral ( "Spotify 艺人" ) );
     scope->setItemText ( PlaylistSearch, compact ? QStringLiteral ( "歌单" ) : QStringLiteral ( "Spotify 歌单" ) );
-    scope->setFixedWidth ( compact ? 114 : 150 );
+    // The compact menu labels are two characters. Leave room for a query and its clear button.
+    scope->setFixedWidth ( compact ? 78 : 150 );
     browser->layout ()->setContentsMargins ( compact ? 12 : 26, 12, compact ? 12 : 26, 15 );
     browser->layout ()->setSpacing ( height () < 350 ? 6 : active == Page::Search ? 10 : 14 );
     refreshSelection ();
@@ -2118,13 +2119,6 @@ void Library::refreshSearch ()
     const bool lyrics  = scope->currentIndex () == LyricSearch;
     const bool albums  = scope->currentIndex () == Albums;
     const bool artists = scope->currentIndex () == Artists;
-    search->setPlaceholderText (
-        scope->currentIndex () == AllMusic ? QStringLiteral ( "搜索音乐或粘贴 Spotify 链接" )
-        : artists                          ? QStringLiteral ( "输入艺人名，按回车搜索" )
-        : lyrics                           ? QStringLiteral ( "歌名，或 歌名 / 艺人" )
-        : albums                           ? QStringLiteral ( "输入专辑名或艺人，按回车搜索" )
-                                           : QStringLiteral ( "输入曲名或艺人，按回车搜索" )
-    );
     sources->setVisible ( lyrics );
     adjustBrowser ();
     if ( scope->currentIndex () == AllMusic )

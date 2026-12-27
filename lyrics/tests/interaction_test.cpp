@@ -462,6 +462,25 @@ private slots:
         QCOMPARE ( field->childAt ( erase->pos () + QPoint ( 2, 3 ) ), erase );
         QTest::mouseClick ( erase, Qt::LeftButton, Qt::NoModifier, QPoint ( 2, 3 ) );
         QVERIFY ( field->text ().isEmpty () && !erase->isVisible () && field->hasFocus () );
+        for ( int index = 0; index < int ( std::size ( tabs ) ); ++index )
+        {
+            QTest::keyClick ( field, Qt::Key ( Qt::Key_1 + index ), Qt::AltModifier );
+            QCoreApplication::processEvents ();
+            QCOMPARE ( scope->currentIndex (), tabs[ index ] );
+            const int start = field->inputMethodQuery ( Qt::ImCursorRectangle ).toRect ().x ();
+            QVERIFY ( !field->placeholderText ().isEmpty () );
+            QVERIFY ( field->fontMetrics ().horizontalAdvance ( field->placeholderText () ) <= erase->x () - start );
+        }
+        field->setText ( QStringLiteral ( "山谷列车 65 / 南岸" ) );
+        QTest::keyClick ( field, Qt::Key_Home );
+        QCoreApplication::processEvents ();
+        const int start = field->inputMethodQuery ( Qt::ImCursorRectangle ).toRect ().x ();
+        QTest::keyClick ( field, Qt::Key_End );
+        QCoreApplication::processEvents ();
+        const int end = field->inputMethodQuery ( Qt::ImCursorRectangle ).toRect ().x ();
+        QVERIFY ( end < erase->x () );
+        QCOMPARE ( field->cursorPositionAt ( QPoint ( start, field->height () / 2 ) ), 0 );
+        QTest::keyClick ( field, Qt::Key_A, Qt::ControlModifier );
         QTest::keyClicks ( field, "654321" );
         QCOMPARE ( field->text (), "654321" );
         QVERIFY ( !play.playing () && !play.connection ().isEnabled () );

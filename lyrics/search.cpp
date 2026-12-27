@@ -301,6 +301,13 @@ void Library::layoutSearch ()
         search->setPlaceholderText (
             tiny ? QStringLiteral ( "歌名 / 艺人" ) : QStringLiteral ( "歌名，或 歌名 / 艺人" )
         );
+    else
+    {
+        const auto prompt = index == Artists ? QStringLiteral ( "输入艺人名" )
+                          : index == Albums  ? QStringLiteral ( "输入专辑名或艺人" )
+                                             : QStringLiteral ( "输入曲名或艺人" );
+        search->setPlaceholderText ( tiny ? prompt : prompt + QStringLiteral ( "，按回车搜索" ) );
+    }
     if ( auto* submit = browser->findChild<QPushButton*> ( "searchSubmit" ) )
         submit->setFixedWidth ( width () < 530 ? 43 : 91 );
 }
