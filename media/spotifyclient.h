@@ -71,6 +71,7 @@ public:
     void            checkAlbums ( const QStringList& uris );
     void            saveAlbum ( const QString& uri, bool save );
     void            search ( const QString& query, SpotifySearch type = SpotifySearch::Track, int offset = 0 );
+    void            resolveShare ( const QString& uri );
     void            artistAlbums ( const QString& uri, SpotifyReleases group, int offset = 0 );
     void            artistProfile ( const QString& uri );
     void            savedAlbums ( int offset = 0 );
@@ -99,6 +100,7 @@ signals:
     void queueChanged ();
     void pageReady ( const SpotifyPage& page );
     void overviewReady ( const SpotifyOverview& overview );
+    void shareReady ( const SpotifyItem& item, const SpotifyPage& tracks );
     void artistReady ( const SpotifyItem& artist );
     void pageFailed ( const QString& message );
     void enqueued ( const QString& uri );

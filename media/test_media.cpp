@@ -103,6 +103,78 @@ private slots:
         QCOMPARE ( players.size (), 1 );
         QVERIFY ( players.front ().active );
     }
+    void shareLinks ()
+    {
+        using namespace spotify_data;
+        const QString id = "abcABC0123456789abcdef";
+        for ( const QString kind : { "track", "album", "artist", "playlist" } )
+        {
+            const QString uri  = "spotify:" + kind + ":" + id;
+            const QString path = kind + "/" + id;
+            for (
+                const auto& link : QStringList{
+                    uri,
+                    spotifyLink ( uri ),
+                    "open.spotify.com/" + path + "/",
+                    " https://OPEN.SPOTIFY.COM/intl-zh-Hant-TW/" + path + "?si=tracking&utm_campaign=share#frag ",
+                    "https://open.spotify.com/intl-ja/" + path + "/?si=x&next=https://invalid.example/"
+                }
+            )
+            {
+                const auto parsed = sharedUri ( link );
+                QVERIFY2 ( parsed.has_value (), qPrintable ( link ) );
+                QCOMPARE ( *parsed, uri );
+                QCOMPARE ( sharedPath ( *parsed ).section ( '?', 0, 0 ), "/" + kind + "s/" + id );
+                QVERIFY ( !sharedPath ( *parsed ).contains ( "tracking" ) );
+            }
+            QJsonObject data{ { "name", "灯塔" }, { "uri", uri }, { "duration_ms", 214000 }, { "is_playable", false } };
+            const auto  entry = sharedItem ( uri, data );
+            QCOMPARE ( entry.uri, uri );
+            QCOMPARE ( entry.title, "灯塔" );
+            if ( kind == "track" )
+                QVERIFY ( !entry.playable );
+            data.insert ( "uri", "spotify:" + kind + ":" + QString ( 22, 'X' ) );
+            QVERIFY ( sharedItem ( uri, data ).uri.isEmpty () );
+            data.insert ( "uri", uri );
+            data.insert ( "name", "   " );
+            QVERIFY ( sharedItem ( uri, data ).uri.isEmpty () );
+        }
+        const QString end = "/track/" + id;
+        for (
+            const auto& input : QStringList{
+                "https://open.spotify.com.example.org" + end,
+                "https://open.spotify.com@other.example" + end,
+                "https://other.example@open.spotify.com" + end,
+                "https://open.spotify.com:443" + end,
+                "https://example.org/?u=https://open.spotify.com" + end,
+                "https://open.spotify.com/track/xyz",
+                "https://open.spotify.com" + end + "/extra",
+                "https://open.spotify.com" + end + "%2f..",
+                "spotify:track:" + id + "%3F",
+                "https://open.spotify.com/episode/" + id,
+                "spotify:episode:" + id,
+                "spotify:playlist:" + id + "/bad",
+                "spotify:track:" + id + " extra",
+                "ftp://open.spotify.com" + end,
+                "分享 https://open.spotify.com" + end,
+                "spotify.link/short",
+                "www.example.org",
+                "https://open.spotify.com/intl-x" + end,
+                "file:///C:/test",
+                "spotify:local:invalid"
+            }
+        )
+        {
+            const auto blocked = sharedUri ( input );
+            QVERIFY2 ( blocked && blocked->isEmpty (), qPrintable ( input ) );
+            QVERIFY ( sharedPath ( input ).isEmpty () );
+        }
+        for (
+            const auto& input :
+            QStringList{ "海风 / 北岸", "AC/DC", "雨后：回忆", "Day 1.2", "track:light", "风的名字", "will.i.am" }
+        )
+            QVERIFY2 ( !sharedUri ( input ), qPrintable ( input ) );
+    }
     void browse ()
     {
         using namespace spotify_data;

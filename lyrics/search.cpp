@@ -28,7 +28,7 @@ void Library::setupSearch ()
     search->setFixedHeight ( 43 );
     search->setFont ( textFont ( 15, QFont::Medium ) );
     search->setAccessibleName ( QStringLiteral ( "搜索内容" ) );
-    search->setToolTip ( QStringLiteral ( "回车搜索，↓ 浏览结果，Ctrl+K 编辑搜索词" ) );
+    search->setToolTip ( QStringLiteral ( "输入关键词或 Spotify 分享链接，回车打开，↓ 浏览结果" ) );
     search->addAction ( actionIcon ( "search" ), QLineEdit::LeadingPosition );
     search->setStyleSheet (
         "QLineEdit{color:#fff;background:#17201e;border:1px solid #435a50;"
@@ -271,7 +271,8 @@ void Library::layoutSearch ()
         searchBrand->setStyleSheet ( style );
     if ( index == AllMusic )
         search->setPlaceholderText (
-            width () < 540 ? QStringLiteral ( "想听什么？" ) : QStringLiteral ( "想听什么？搜索歌曲、艺人或专辑" )
+            width () < 540 ? QStringLiteral ( "搜音乐或粘贴链接" )
+                           : QStringLiteral ( "搜索歌曲、艺人、专辑或粘贴 Spotify 链接" )
         );
     else if ( index == LyricSearch )
         search->setPlaceholderText (

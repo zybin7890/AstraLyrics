@@ -36,7 +36,8 @@ public:
         Queue,
         Album,
         Artist,
-        SavedAlbums
+        SavedAlbums,
+        Shared
     };
     Library ( Playback& player, QSettings& settings, Style& style, QWidget* parent );
     Page page () const
@@ -208,12 +209,15 @@ private:
     QList<LyricMatch> candidates;
     void              query ( bool refresh = false );
     void              refreshSearch ();
+    bool              openShare ( const QString& term );
+    void              receiveShare ( const SpotifyItem& item, const SpotifyPage& tracks );
     void              navigate (
         Page               page,
         const QString&     term,
         int                mode,
-        const SpotifyItem& target  = {},
-        const Location*    restore = nullptr
+        const SpotifyItem& target    = {},
+        const Location*    restore   = nullptr,
+        const SpotifyPage* fromShare = nullptr
     );
     void viewTracks ( const SpotifyPage& page );
     void renderTracks ( int first = 0 );

@@ -1289,6 +1289,45 @@ void SpotifyClient::savedAlbums ( int offset )
 {
     d->list ( "/me/albums" + page ( offset ) );
 }
+void SpotifyClient::resolveShare ( const QString& uri )
+{
+    const int  serial = ++d->listGeneration;
+    const auto path   = sharedPath ( uri );
+    if ( path.isEmpty () )
+    {
+        emit pageFailed ( "不支持这个 Spotify 分享链接。" );
+        return;
+    }
+    d->api (
+        "GET",
+        path,
+        {},
+        [ this, serial, uri ] ( const QJsonObject& data )
+        {
+            if ( serial != d->listGeneration )
+                return;
+            const auto item = sharedItem ( uri, data );
+            if ( item.uri.isEmpty () )
+            {
+                emit pageFailed ( "Spotify 未返回对应的分享内容，请检查链接。" );
+                return;
+            }
+            SpotifyPage tracks;
+            // A complete album response already includes its first page.
+            const auto first = data.value ( "tracks" ).toObject ();
+            if ( validUri ( uri, "album" ) && first.value ( "items" ).isArray ()
+                 && first.value ( "offset" ).toInt () == 0 )
+                tracks = catalogPage ( first );
+            emit shareReady ( item, tracks );
+        },
+        false,
+        [ this, serial ] ( const QString& error )
+        {
+            if ( serial == d->listGeneration )
+                emit pageFailed ( error );
+        }
+    );
+}
 void SpotifyClient::artistAlbums ( const QString& uri, SpotifyReleases group, int offset )
 {
     const auto path = artistAlbumsPath ( uri, group, offset );

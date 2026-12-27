@@ -39,7 +39,7 @@ Astra Lyrics 是独立客户端。Spotify 为 Spotify AB 的商标。软件包�
 
 ## 同时查歌曲、艺人和专辑
 
-连接 Spotify 后按 Ctrl+K 搜索。按 Ctrl+Tab 切换分类，Alt+1 至 Alt+5 分别打开全部、歌曲、艺人、专辑和歌词。下图使用本地示例展示宽屏与窄屏布局。
+连接 Spotify 后按 Ctrl+K 搜索，或粘贴 open.spotify.com 分享链接、Spotify URI 并按回车查看歌曲、专辑、歌单和艺人。打开分享内容不会自动播放。按 Ctrl+Tab 切换分类，Alt+1 至 Alt+5 分别打开全部、歌曲、艺人、专辑和歌词。下图使用本地示例展示宽屏与窄屏布局。
 
 <p><img src="docs/search.png" width="70%" alt="综合搜索示例"> <img src="docs/search-compact.png" width="25%" alt="窄窗口中的综合搜索"></p>
 

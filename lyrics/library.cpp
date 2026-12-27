@@ -3,6 +3,7 @@
 #include "playlistdialog.h"
 #include "searchview.h"
 
+#include <algorithm>
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
@@ -12,6 +13,7 @@
 #include <QDialogButtonBox>
 #include <QFileInfo>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -47,7 +49,8 @@ enum ItemRole
     ArtistLink,
     Release,
     SavedAlbum,
-    PlaylistOrder
+    PlaylistOrder,
+    SharedTrack
 };
 
 QString releaseText ( const SpotifyItem& album )
@@ -82,6 +85,67 @@ void openSpotifyLink ( const QString& uri )
 
 class MusicRows final : public QStyledItemDelegate
 {
+    struct Detail
+    {
+        QRect cover, title, artist, album, duration;
+        bool  stacked, compact;
+        explicit Detail ( const QRect& box )
+        {
+            stacked       = box.width () < 570 && box.height () >= 282;
+            compact       = !stacked && ( box.width () < 535 || box.height () < 172 );
+            const int gap = compact ? 10 : 22;
+            const int side =
+                stacked ? std::min ( { box.height () - 148, box.width () - 40, 242 } )
+                        : std::min ( { box.height () - gap * 2, box.width () * ( compact ? 30 : 40 ) / 100, 304 } );
+            const int left = box.left () + ( stacked ? ( box.width () - side ) / 2 : gap );
+            const int top  = box.top () + ( box.height () - side - ( stacked ? 126 : 0 ) ) / 2;
+            cover          = QRect ( left, top, side, side );
+            const int x    = stacked ? box.left () + gap : cover.right () + gap;
+            const int y    = stacked ? cover.bottom () + 10 : box.center ().y () - ( compact ? 42 : 62 );
+            const int w    = box.right () - x - gap;
+            title          = QRect ( x, y, w, compact ? 25 : 42 );
+            artist         = QRect ( x, title.bottom () + 1, w, compact ? 20 : 29 );
+            album          = QRect ( x, artist.bottom () + 1, w, compact ? 19 : 25 );
+            duration       = QRect ( x, album.bottom () + ( compact ? 1 : 7 ), w, compact ? 18 : 22 );
+        }
+    };
+    void paintShared ( QPainter& p, const QStyleOptionViewItem& option, const QModelIndex& index ) const
+    {
+        const auto      box = option.rect.adjusted ( 1, 1, -1, -1 );
+        Detail          layout ( box );
+        QLinearGradient wash ( box.topLeft (), box.bottomRight () );
+        wash.setColorAt ( 0, QColor ( "#254c41" ) );
+        wash.setColorAt ( 1, QColor ( "#152422" ) );
+        p.setPen ( option.state & QStyle::State_HasFocus ? QPen ( QColor ( "#83dbb4" ), 1 ) : QPen ( Qt::NoPen ) );
+        p.setBrush ( wash );
+        p.drawRoundedRect ( box, 12, 12 );
+        const auto icon = qvariant_cast<QIcon> ( index.data ( Qt::DecorationRole ) );
+        if ( icon.isNull () )
+        {
+            p.setPen ( Qt::NoPen );
+            p.setBrush ( white ( .09 ) );
+            p.drawRoundedRect ( layout.cover, 8, 8 );
+            const int pad = layout.cover.width () / 3;
+            drawGlyph ( p, "music", layout.cover.adjusted ( pad, pad, -pad, -pad ), white ( .8 ) );
+        }
+        else
+            icon.paint ( &p, layout.cover );
+        auto label = [ & ] ( int role, const QRect& bounds, int size, QColor ink, QFont::Weight weight = QFont::Normal )
+        {
+            auto font = textFont ( size, weight );
+            font.setUnderline ( role == Artist && index == hoverArtist );
+            p.setFont ( font );
+            p.setPen ( ink );
+            const auto value =
+                p.fontMetrics ().elidedText ( index.data ( role ).toString (), Qt::ElideRight, bounds.width () );
+            p.drawText ( bounds, layout.stacked ? Qt::AlignCenter : Qt::AlignVCenter | Qt::AlignLeft, value );
+        };
+        label ( SongTitle, layout.title, layout.compact ? 18 : layout.stacked ? 23 : 30, white (), QFont::Bold );
+        label ( Artist, layout.artist, layout.compact ? 14 : 18, QColor ( "#9af1c4" ), QFont::DemiBold );
+        label ( Album, layout.album, layout.compact ? 13 : 15, white ( .82 ) );
+        label ( Duration, layout.duration, layout.compact ? 12 : 14, white ( .68 ) );
+    }
+
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
     QSize                 tile;
@@ -89,6 +153,8 @@ public:
     QPersistentModelIndex hoverArtist;
     QSize                 sizeHint ( const QStyleOptionViewItem& opt, const QModelIndex& index ) const override
     {
+        if ( index.data ( SharedTrack ).toBool () )
+            return index.data ( Qt::SizeHintRole ).toSize ();
         if ( tile.isValid () )
             return tile;
         return index.data ( SongTitle ).isValid () ? QSize ( 100, 64 ) : QStyledItemDelegate::sizeHint ( opt, index );
@@ -108,6 +174,20 @@ public:
     {
         if ( !index.data ( ArtistLink ).toBool () )
             return false;
+        if ( index.data ( SharedTrack ).toBool () )
+        {
+            const Detail layout ( bounds.adjusted ( 1, 1, -1, -1 ) );
+            auto         box = layout.artist;
+            box.setWidth ( qMin (
+                box.width (),
+                QFontMetrics ( textFont ( layout.compact ? 14 : 18, QFont::DemiBold ) )
+                        .horizontalAdvance ( index.data ( Artist ).toString () )
+                    + 3
+            ) );
+            if ( layout.stacked )
+                box.moveCenter ( layout.artist.center () );
+            return box.contains ( point );
+        }
         auto box = artistBox ( bounds, index );
         box.setWidth ( qMin (
             box.width (),
@@ -124,6 +204,12 @@ public:
         }
         p->save ();
         p->setRenderHints ( QPainter::Antialiasing | QPainter::TextAntialiasing | QPainter::SmoothPixmapTransform );
+        if ( index.data ( SharedTrack ).toBool () )
+        {
+            paintShared ( *p, opt, index );
+            p->restore ();
+            return;
+        }
         const auto row      = opt.rect.adjusted ( 1, 2, -1, -2 );
         const bool selected = opt.state & QStyle::State_Selected, hover = opt.state & QStyle::State_MouseOver;
         const auto green = QColor ( "#78ebb2" );
@@ -350,11 +436,21 @@ public:
     }
 
 protected:
+    void keyPressEvent ( QKeyEvent* event ) override
+    {
+        // Holding Enter while submitting a link must not play the result when it gains focus.
+        if ( event->isAutoRepeat () && ( event->key () == Qt::Key_Return || event->key () == Qt::Key_Enter )
+             && currentItem () && currentItem ()->data ( SharedTrack ).toBool () )
+            return;
+        QListWidget::keyPressEvent ( event );
+    }
     void resizeEvent ( QResizeEvent* event ) override
     {
         QListWidget::resizeEvent ( event );
         if ( viewMode () == IconMode )
             updateGrid ();
+        else if ( count () == 1 && item ( 0 )->data ( SharedTrack ).toBool () )
+            item ( 0 )->setSizeHint ( QSize ( 100, qMax ( 108, viewport ()->height () - 1 ) ) );
     }
     void mouseMoveEvent ( QMouseEvent* event ) override
     {
@@ -1081,6 +1177,7 @@ Library::Library ( Playback& player, QSettings& settings, Style& s, QWidget* par
         }
     );
     auto* enqueueKey = new QShortcut ( QKeySequence ( "Ctrl+Return" ), results );
+    enqueueKey->setAutoRepeat ( false );
     enqueueKey->setContext ( Qt::WidgetWithChildrenShortcut );
     connect (
         enqueueKey,
@@ -1233,6 +1330,7 @@ Library::Library ( Playback& player, QSettings& settings, Style& s, QWidget* par
         }
     );
     connect ( service, &SpotifyClient::pageReady, this, &Library::viewTracks );
+    connect ( service, &SpotifyClient::shareReady, this, &Library::receiveShare );
     connect (
         service,
         &SpotifyClient::artistReady,
@@ -1342,6 +1440,11 @@ Library::Library ( Playback& player, QSettings& settings, Style& s, QWidget* par
                 {
                     active = active == Page::Playlist ? Page::Playlists : Page::SavedAlbums;
                     emit pageChanged ();
+                }
+                else if ( active == Page::Shared )
+                {
+                    go ( Page::Home );
+                    return;
                 }
                 showInfo ( QStringLiteral ( "已断开 Spotify 连接" ) );
                 adjustBrowser ();
@@ -1736,7 +1839,14 @@ void Library::goBack ()
     navigate ( last.page, last.term, last.scope, last.collection, &last );
 }
 
-void Library::navigate ( Page page, const QString& term, int mode, const SpotifyItem& target, const Location* restore )
+void Library::navigate (
+    Page               page,
+    const QString&     term,
+    int                mode,
+    const SpotifyItem& target,
+    const Location*    restore,
+    const SpotifyPage* fromShare
+)
 {
     if ( page == Page::Home )
         history.clear ();
@@ -1761,7 +1871,7 @@ void Library::navigate ( Page page, const QString& term, int mode, const Spotify
              && music->term == previous.term.trimmed () && !searching
              && ( music->revision || !music->pages.isEmpty () ) )
             lastSearch = std::make_unique<Location> ( previous );
-        if ( !restore && page != Page::Home
+        if ( !restore && !fromShare && page != Page::Home
              && ( active != page || collection.uri != target.uri || ( page == Page::Search && mode != currentScope ) ) )
         {
             history.append ( previous );
@@ -1807,9 +1917,9 @@ void Library::navigate ( Page page, const QString& term, int mode, const Spotify
         search->setText ( term );
         refreshSearch ();
     }
-    if ( !collection.imageUrl.isEmpty () )
+    if ( page != Page::Shared && !collection.imageUrl.isEmpty () )
         service->requestCover ( collection.imageUrl, 224 );
-    else if ( active == Page::Artist && linked && !restore )
+    else if ( active == Page::Artist && linked && !restore && !fromShare )
         service->artistProfile ( collection.uri );
     if ( linked && active == Page::Album )
     {
@@ -1820,7 +1930,12 @@ void Library::navigate ( Page page, const QString& term, int mode, const Spotify
         restore && page != Page::Search && ( linked || ( page == Page::Queue && service->soloistActive () ) )
         && !restore->pending
         && ( !restore->listing.items.isEmpty () || !playlist.pages.isEmpty () || page == Page::SavedAlbums );
-    if ( resume )
+    if ( fromShare && page == Page::Album && ( !fromShare->items.isEmpty () || fromShare->total == 0 ) )
+    {
+        searching = true;
+        viewTracks ( *fromShare );
+    }
+    else if ( resume )
     {
         offset = restore->offset;
         if ( playlist.filtering () )
@@ -1892,10 +2007,17 @@ void Library::updateHeader ()
     case Page::Album:
         title = collection.title.isEmpty () ? QStringLiteral ( "专辑" ) : collection.title;
         break;
+    case Page::Shared:
+        title = collection.uri.startsWith ( "spotify:album:" )    ? QStringLiteral ( "分享的专辑" )
+              : collection.uri.startsWith ( "spotify:artist:" )   ? QStringLiteral ( "分享的艺人" )
+              : collection.uri.startsWith ( "spotify:playlist:" ) ? QStringLiteral ( "分享的歌单" )
+                                                                  : QStringLiteral ( "分享的歌曲" );
+        break;
     }
-    const auto& art     = active == Page::Queue ? listing.current : collection;
-    const bool  image   = ( width () > 495 || active == Page::Artist ) && !art.imageUrl.isEmpty ();
-    const int   artSize = active == Page::Artist ? ( width () < 530 ? 54 : 88 ) : 58;
+    const auto& art = active == Page::Queue ? listing.current : collection;
+    const bool  image =
+        active != Page::Shared && ( width () > 495 || active == Page::Artist ) && !art.imageUrl.isEmpty ();
+    const int artSize = active == Page::Artist ? ( width () < 530 ? 54 : 88 ) : 58;
     collectionArt->setFixedSize ( artSize, artSize );
     collectionArt->setAlignment ( Qt::AlignCenter );
     if ( image && !collectionImage.isNull () )
@@ -1953,6 +2075,9 @@ void Library::refreshSelection ()
         || ( ( linked || local ) && ( track || context || ( episode && ( local || active == Page::Playlist ) ) ) )
     );
     openResult->setEnabled ( i >= 0 && ( lyrics || context || song.playable ) );
+    const auto style = active == Page::Shared ? playAll->styleSheet () : addToQueue->styleSheet ();
+    if ( openResult->styleSheet () != style )
+        openResult->setStyleSheet ( style );
     auto text = lyrics  ? QStringLiteral ( "预览歌词" )
               : artist  ? QStringLiteral ( "查看作品" )
               : context ? QStringLiteral ( "打开" )
@@ -1974,6 +2099,8 @@ void Library::refreshSearch ()
 {
     if ( active != Page::Search )
         return;
+    if ( music && music->term != search->text ().trimmed () )
+        rememberSearch ();
     showingOverview = false;
     waitingScope    = -1;
     searchHint.clear ();
@@ -1988,7 +2115,7 @@ void Library::refreshSearch ()
     const bool albums  = scope->currentIndex () == Albums;
     const bool artists = scope->currentIndex () == Artists;
     search->setPlaceholderText (
-        scope->currentIndex () == AllMusic ? QStringLiteral ( "想听什么？搜索歌曲、艺人或专辑" )
+        scope->currentIndex () == AllMusic ? QStringLiteral ( "搜索音乐或粘贴 Spotify 链接" )
         : artists                          ? QStringLiteral ( "输入艺人名，按回车搜索" )
         : lyrics                           ? QStringLiteral ( "歌名，或 歌名 / 艺人" )
         : albums                           ? QStringLiteral ( "输入专辑名或艺人，按回车搜索" )
@@ -2013,14 +2140,70 @@ void Library::refreshSearch ()
 
 void Library::searchSpotify ( const QString& term )
 {
+    if ( openShare ( term ) )
+        return;
     go ( Page::Search, term, false );
     if ( !term.isEmpty () )
         query ();
 }
 
+bool Library::openShare ( const QString& term )
+{
+    const auto uri = spotify_data::sharedUri ( term );
+    if ( !uri )
+        return false;
+    if ( uri->isEmpty () )
+    {
+        if ( active != Page::Search )
+            navigate ( Page::Search, {}, AllMusic );
+        else
+            refreshSearch ();
+        showInfo (
+            QStringLiteral ( "请粘贴完整的 open.spotify.com 链接或 Spotify URI，支持歌曲、专辑、歌单和艺人。" )
+        );
+        focusSearch ();
+        return true;
+    }
+    if ( active == Page::Search )
+    {
+        // Restore the search that preceded the paste when Back is pressed. Never retain tracking parameters.
+        search->setText ( music && currentScope != LyricSearch ? music->term : QString () );
+    }
+    if ( collection.uri == *uri && ( searching || !listing.items.isEmpty () ) )
+    {
+        focusResults ();
+        return true;
+    }
+    SpotifyItem shared;
+    shared.uri      = *uri;
+    shared.playable = false;
+    navigate ( Page::Shared, {}, Songs, shared );
+    return true;
+}
+
+void Library::receiveShare ( const SpotifyItem& item, const SpotifyPage& tracks )
+{
+    if ( !linked || active != Page::Shared || !searching || item.uri != collection.uri )
+        return;
+    if ( spotify_data::validUri ( item.uri, "track" ) )
+    {
+        collection = item;
+        viewTracks ( { { item } } );
+        focusResults ();
+        return;
+    }
+    // Replace the transient lookup in-place. Back goes to the prior collection or search, not a loading screen.
+    const auto page = item.uri.startsWith ( "spotify:album:" )  ? Page::Album
+                    : item.uri.startsWith ( "spotify:artist:" ) ? Page::Artist
+                                                                : Page::Playlist;
+    navigate ( page, {}, Songs, item, nullptr, &tracks );
+}
+
 void Library::query ( bool refresh )
 {
-    const auto term    = search->text ().trimmed ();
+    const auto term = search->text ().trimmed ();
+    if ( active == Page::Search && openShare ( term ) )
+        return;
     const bool catalog = active == Page::Search && scope->currentIndex () != LyricSearch;
     if ( catalog && linked && !term.isEmpty () )
     {
@@ -2076,8 +2259,9 @@ void Library::query ( bool refresh )
             return;
         }
         showInfo (
-            active == Page::Queue ? QStringLiteral ( "连接 Spotify 并播放音乐，即可查看队列。" )
-                                  : QStringLiteral ( "仅跟随本机播放时，无需连接账户。" )
+            active == Page::Shared  ? QStringLiteral ( "连接 Spotify 后即可查看分享内容。" )
+            : active == Page::Queue ? QStringLiteral ( "连接 Spotify 并播放音乐，即可查看队列。" )
+                                    : QStringLiteral ( "仅跟随本机播放时，无需连接账户。" )
         );
         if ( auto* button = browser->findChild<QPushButton*> ( "resultsAccount" ) )
             button->setFocus ( Qt::TabFocusReason );
@@ -2086,7 +2270,9 @@ void Library::query ( bool refresh )
     searching = true;
     showInfo ( QStringLiteral ( "正在读取 Spotify…" ) );
     adjustBrowser ();
-    if ( active == Page::Recent )
+    if ( active == Page::Shared )
+        service->resolveShare ( collection.uri );
+    else if ( active == Page::Recent )
     {
         if ( !recentItems.isEmpty () )
             viewTracks ( { recentItems } );
@@ -2183,7 +2369,7 @@ void Library::receiveCover ( const QString& url, const QImage& image )
             tile->update ();
         }
     }
-    if ( collection.imageUrl == url || listing.current.imageUrl == url )
+    if ( active != Page::Shared && ( collection.imageUrl == url || listing.current.imageUrl == url ) )
     {
         collectionImage = catalogIcon ( image, 100 );
         collectionArt->setPixmap ( collectionImage.pixmap ( collectionArt->size (), devicePixelRatioF () ) );
@@ -2197,8 +2383,10 @@ void Library::receiveCover ( const QString& url, const QImage& image )
         if ( small.isNull () )
             small = catalogIcon (
                 image,
-                songs[ i ].uri.startsWith ( "spotify:album:" ) || songs[ i ].uri.startsWith ( "spotify:artist:" ) ? 220
-                                                                                                                  : 48
+                active == Page::Shared ? 320
+                : songs[ i ].uri.startsWith ( "spotify:album:" ) || songs[ i ].uri.startsWith ( "spotify:artist:" )
+                    ? 220
+                    : 48
             );
         results->item ( i )->setIcon ( small );
     }
@@ -2226,7 +2414,7 @@ void Library::loadCovers ()
             continue;
         requestedCovers.insert ( song.imageUrl );
         const bool card = song.uri.startsWith ( "spotify:album:" ) || song.uri.startsWith ( "spotify:artist:" );
-        service->requestCover ( song.imageUrl, card ? 384 : 100 );
+        service->requestCover ( song.imageUrl, active == Page::Shared ? 640 : card ? 384 : 100 );
     }
 }
 
@@ -2355,6 +2543,11 @@ void Library::renderTracks ( int first )
         auto*       row      = new QListWidgetItem ( song.title + "\n" + artist );
         row->setData ( SongTitle, song.title );
         row->setData ( Artist, artist );
+        if ( active == Page::Shared )
+        {
+            row->setData ( SharedTrack, true );
+            row->setSizeHint ( QSize ( 100, qMax ( 108, results->viewport ()->height () - 1 ) ) );
+        }
         row->setData (
             ArtistLink,
             linked && !song.artists.isEmpty ()
@@ -2392,7 +2585,12 @@ void Library::renderTracks ( int first )
         );
         results->addItem ( row );
     }
-    if ( playlist.filtering () )
+    if ( active == Page::Shared )
+        showInfo (
+            collection.playable ? QStringLiteral ( "Spotify   ·   回车播放，Ctrl+Enter 加入队列" )
+                                : QStringLiteral ( "Spotify   ·   当前地区或账户无法播放" )
+        );
+    else if ( playlist.filtering () )
     {
         const int missing = playlist.nextMissing ();
         if ( !playlist.error.isEmpty () )

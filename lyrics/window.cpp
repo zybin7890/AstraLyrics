@@ -518,8 +518,8 @@ void Window::setupControls ()
     globalSearch->setAccessibleName ( QStringLiteral ( "全局搜索 Spotify" ) );
     globalSearch->setClearButtonEnabled ( true );
     globalSearch->setFont ( textFont ( 14, QFont::Medium ) );
-    globalSearch->setPlaceholderText ( QStringLiteral ( "想听什么？" ) );
-    globalSearch->setToolTip ( QStringLiteral ( "搜索 Spotify    Ctrl+K" ) );
+    globalSearch->setPlaceholderText ( QStringLiteral ( "搜索音乐或粘贴 Spotify 链接" ) );
+    globalSearch->setToolTip ( QStringLiteral ( "搜索音乐，或粘贴 Spotify 链接和 URI    Ctrl+K" ) );
     auto* searchAction = globalSearch->addAction ( actionIcon ( "search" ), QLineEdit::LeadingPosition );
     connect ( searchAction, &QAction::triggered, this, &Window::focusSearch );
     globalSearch->setStyleSheet (
@@ -538,6 +538,8 @@ void Window::setupControls ()
                 showHome ();
             holdingHome = true;
             library->searchSpotify ( query );
+            if ( library->page () == Library::Page::Shared )
+                globalSearch->clear ();
         }
     );
     menuTool = tool (

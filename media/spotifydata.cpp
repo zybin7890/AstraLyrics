@@ -230,6 +230,51 @@ QString spotifyLink ( const QString& uri )
         return {};
     return "https://open.spotify.com/" + type + "/" + uri.section ( ':', 2 );
 }
+std::optional<QString> sharedUri ( const QString& text )
+{
+    const auto input = text.trimmed ();
+    // Match the original text. No redirects, decoding, authority rewriting, query data or fragment
+    // can supply an API path. Spotify short links deliberately require expansion outside this app.
+    static const QRegularExpression link ( QStringLiteral (
+        R"(\A(?i:(?:https?://)?open\.spotify\.com)/(?:intl-[a-zA-Z]{2,3}(?:-[a-zA-Z]{2,4}){0,2}/)?)"
+        R"((track|artist|album|playlist)/([A-Za-z0-9]{22})/?(?:[?#][^\s]*)?\z)"
+    ) );
+    const auto                      match = link.match ( input );
+    if ( match.hasMatch () )
+        return "spotify:" + match.captured ( 1 ) + ":" + match.captured ( 2 );
+    if ( input.startsWith ( "spotify:", Qt::CaseInsensitive ) )
+    {
+        const auto uri = "spotify:" + input.sliced ( 8 );
+        return sharedPath ( uri ).isEmpty () ? QString () : uri;
+    }
+    // Preserve dotted artist names and field searches. A bare host plus a path is still a link.
+    static const QRegularExpression address ( QStringLiteral (
+        R"((?i)(?:://|(?:^|\s)(?:spotify:|https?:|www\.|//|open\.spotify\.com|spotify\.link|(?:[\w-]+\.)+[\w-]+[:/?#])))"
+    ) );
+    if ( address.match ( input ).hasMatch () )
+        return QString ();
+    return std::nullopt;
+}
+QString sharedPath ( const QString& uri )
+{
+    const auto type = uri.section ( ':', 1, 1 );
+    if ( ( type != "track" && type != "album" && type != "artist" && type != "playlist" ) || !validUri ( uri, type ) )
+        return {};
+    auto path = "/" + type + "s/" + uri.section ( ':', 2 );
+    if ( type == "playlist" )
+        path += "?fields=uri,name,owner(display_name),images(url)";
+    return path;
+}
+SpotifyItem sharedItem ( const QString& uri, const QJsonObject& response )
+{
+    if ( sharedPath ( uri ).isEmpty () || response.value ( "uri" ).toString () != uri )
+        return {};
+    auto item  = parseItem ( response );
+    item.title = item.title.trimmed ();
+    if ( item.uri != uri || item.title.isEmpty () )
+        return {};
+    return item;
+}
 QString enqueuePath ( const QString& uri )
 {
     if ( !validUri ( uri, "track" ) && !validUri ( uri, "episode" ) )

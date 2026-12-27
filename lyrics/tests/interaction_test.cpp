@@ -356,6 +356,137 @@ private slots:
         QCOMPARE ( library->page (), Library::Page::Home );
         QVERIFY ( !api->connected () && !main->transport ().connection ().isEnabled () );
     }
+    void spotifyShares ()
+    {
+        Window win ( temporary.filePath ( "share.ini" ) );
+        win.resize ( 1190, 765 );
+        win.show ();
+        win.activateWindow ();
+        QVERIFY ( QTest::qWaitForWindowActive ( &win ) );
+        auto& play    = win.transport ();
+        auto* api     = play.connection ().spotify ();
+        auto* library = win.findChild<Library*> ();
+        auto* field   = win.findChild<QLineEdit*> ( "searchQuery" );
+        auto* global  = win.findChild<QLineEdit*> ( "globalSearch" );
+        auto* list    = win.findChild<QListWidget*> ( "libraryResults" );
+        auto* status  = win.findChild<QLabel*> ( "libraryStatus" );
+        auto* title   = win.findChild<QLabel*> ( "libraryTitle" );
+        auto  button  = [ & ] ( const char* name )
+        {
+            return win.findChild<QPushButton*> ( name );
+        };
+        QVERIFY ( api && library && field && global && list && status && title );
+        QVERIFY ( !play.connection ().isEnabled () && !api->connected () );
+        const QString id ( 22, 'T' );
+        const QString url         = "https://open.spotify.com/intl-zh-TW/track/" + id + "?si=test-secret#ref";
+        const QString albumUri    = "spotify:album:" + QString ( 22, 'A' );
+        const QString artistUri   = "spotify:artist:" + QString ( 22, 'B' );
+        const QString playlistUri = "spotify:playlist:" + QString ( 22, 'P' );
+        SpotifyItem   song{ "灯火以北", "海上工作室", "入夜手记", "spotify:track:" + id, "fixture:share", 234000 };
+        song.albumUri = albumUri;
+        song.artists.append ( { song.artist, artistUri } );
+        auto enter = [ & ] ( const QString& input )
+        {
+            QTest::keyClick ( &win, Qt::Key_K, Qt::ControlModifier );
+            auto* current = global->isVisible () ? global : field;
+            QTRY_VERIFY ( current->hasFocus () );
+            current->setText ( input );
+            // Supply synthetic responses manually. There is no authenticated client or playback service.
+            const QSignalBlocker blocked ( api );
+            QTest::keyClick ( current, Qt::Key_Return );
+            QCoreApplication::processEvents ();
+        };
+        auto back = [ & ]
+        {
+            QTest::keyClick ( &win, Qt::Key_Left, Qt::AltModifier );
+        };
+        enter ( url );
+        QCOMPARE ( library->page (), Library::Page::Shared );
+        QVERIFY ( button ( "resultsAccount" )->isVisible () );
+        QVERIFY ( !button ( "openResult" )->isVisible () );
+        QVERIFY ( !global->text ().contains ( "test-secret" ) );
+        snapshot ( win, "link-offline" );
+        back ();
+        QCOMPARE ( library->page (), Library::Page::Home );
+        api->connectionChanged ( true );
+        enter ( url );
+        QCOMPARE ( library->page (), Library::Page::Shared );
+        auto other = song;
+        other.uri  = "spotify:track:" + QString ( 22, 'Y' );
+        api->shareReady ( other, {} );
+        QCOMPARE ( list->count (), 0 );
+        api->shareReady ( song, {} );
+        api->coverReady ( song.imageUrl, Playback::sampleCover () );
+        QCOMPARE ( list->count (), 1 );
+        QVERIFY ( list->currentItem ()->text ().contains ( song.title ) );
+        QVERIFY ( button ( "openResult" )->isEnabled () );
+        QVERIFY ( button ( "addToQueue" )->isVisible () );
+        QVERIFY ( button ( "playlistAdd" )->isVisible () );
+        QVERIFY ( button ( "showAlbum" )->isVisible () );
+        QVERIFY ( button ( "showArtist" )->isVisible () );
+        QSignalSpy activated ( list, &QListWidget::itemActivated );
+        QKeyEvent  held ( QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, {}, true );
+        QCoreApplication::sendEvent ( list, &held );
+        QCOMPARE ( activated.size (), 0 );
+        QVERIFY ( !play.connection ().isEnabled () );
+        snapshot ( win, "link-track" );
+        win.resize ( 390, 460 );
+        processFor ( 40 );
+        QVERIFY ( list->viewport ()->rect ().contains ( list->visualItemRect ( list->currentItem () ) ) );
+        snapshot ( win, "link-track-compact" );
+        win.resize ( 448, 756 );
+        processFor ( 40 );
+        snapshot ( win, "link-track-portrait" );
+        {
+            const QSignalBlocker blocked ( api );
+            QTest::mouseClick ( button ( "showAlbum" ), Qt::LeftButton );
+        }
+        QCOMPARE ( library->page (), Library::Page::Album );
+        api->pageReady ( { { song } } );
+        back ();
+        QCOMPARE ( library->page (), Library::Page::Shared );
+        QCOMPARE ( list->count (), 1 );
+        QVERIFY ( list->currentItem ()->text ().contains ( song.title ) );
+        win.resize ( 390, 460 );
+        enter ( albumUri );
+        api->shareReady ( { song.album, song.artist, {}, albumUri, {} }, { { song } } );
+        QCOMPARE ( library->page (), Library::Page::Album );
+        QCOMPARE ( list->count (), 1 );
+        QCOMPARE ( title->toolTip (), song.album );
+        snapshot ( win, "link-album" );
+        back ();
+        QCOMPARE ( library->page (), Library::Page::Search );
+        QVERIFY ( !field->text ().contains ( albumUri ) );
+        enter ( artistUri );
+        api->shareReady ( { song.artist, {}, {}, artistUri, {} }, {} );
+        QCOMPARE ( library->page (), Library::Page::Artist );
+        QCOMPARE ( title->toolTip (), song.artist );
+        enter ( playlistUri );
+        api->shareReady ( { "晚风精选", {}, {}, playlistUri, {} }, {} );
+        QCOMPARE ( library->page (), Library::Page::Playlist );
+        QCOMPARE ( title->toolTip (), "晚风精选" );
+        enter ( "https://open.spotify.com.example.org/track/" + id );
+        QCOMPARE ( library->page (), Library::Page::Search );
+        QVERIFY ( status->text ().contains ( "open.spotify.com" ) );
+        snapshot ( win, "link-invalid" );
+        enter ( song.uri );
+        api->pageFailed ( "无法打开该链接" );
+        QVERIFY ( status->text ().contains ( "无法打开" ) );
+        QVERIFY ( !button ( "openResult" )->isVisible () );
+        {
+            const QSignalBlocker blocked ( api );
+            QTest::mouseClick ( button ( "refreshList" ), Qt::LeftButton );
+        }
+        song.playable = false;
+        api->shareReady ( song, {} );
+        QVERIFY ( !button ( "openResult" )->isEnabled () );
+        QVERIFY ( !button ( "addToQueue" )->isEnabled () );
+        QVERIFY ( !play.connection ().isEnabled () );
+        snapshot ( win, "link-unavailable" );
+        api->connectionChanged ( false );
+        QCOMPARE ( library->page (), Library::Page::Home );
+        QCOMPARE ( list->count (), 0 );
+    }
     void mixedSearch ()
     {
         auto       original = std::move ( main );

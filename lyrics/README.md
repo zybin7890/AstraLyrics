@@ -52,6 +52,7 @@ Soloist 是活动设备时，播放、跳转、音量、随机、循环和队列
 ## 搜索音乐和安排播放
 
 - 按 Ctrl+K，输入歌曲、艺人或专辑名，按回车搜索。“全部”会一起显示歌曲、艺人和专辑。Spotify 返回[最佳匹配](https://developer.spotify.com/personal/documentation/web-api/reference/search)时，它会出现在最前面。
+- 收到歌曲、专辑、歌单或艺人分享时，按 Ctrl+K 粘贴完整的 open.spotify.com 链接或 [Spotify URI](https://developer.spotify.com/personal/documentation/web-api/concepts/spotify-uris-ids)，回车查看。打开歌曲不会自动播放。点“播放”或在详情中再按一次回车即可播放，Ctrl+Enter 加入队列。链接的跟踪参数会被丢弃，短链接不会自动跳转。
 - 点击歌曲播放，点击歌曲下方的艺人名查看作品。点“查看全部”可进入相应分类和翻页。用 Ctrl+Tab 切换分类，或按 Alt+1 至 Alt+5 依次选择全部、歌曲、艺人、专辑、歌词。小窗口会将分类收进搜索框旁的菜单。
 - 在输入框按 ↓ 浏览结果，用方向键移动，回车打开，Shift+F10 查看更多操作。Alt+← 返回上一个列表时会保留原来的位置。按 F5 重新搜索。
 - 选择“专辑”可按专辑名或艺人查找，也可以选中一首歌，点“查看专辑”。歌词搜索独立于 Spotify，选择“歌词”后按回车才会把搜索词交给所选歌词来源。
@@ -96,7 +97,7 @@ Soloist 是活动设备时，播放、跳转、音量、随机、循环和队列
 
 | 快捷键 | 操作 |
 | --- | --- |
-| Ctrl+K | 搜索 Spotify |
+| Ctrl+K | 搜索音乐或打开 Spotify 分享链接 |
 | Ctrl+1 / Ctrl+2 | 整页歌词 / 沉浸歌词 |
 | Ctrl+3 / Ctrl+4 | 主页 / 当前播放与歌词侧栏 |
 | Ctrl+L / Ctrl+F | 搜索歌词来源 / 在当前歌单或歌词中查找 |
