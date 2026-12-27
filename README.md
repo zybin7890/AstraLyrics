@@ -93,6 +93,8 @@ Astra Lyrics 是独立客户端。Spotify 为 Spotify AB 的商标。软件包�
 
 Windows 11 x64 可选当前用户安装包或便携 ZIP。便携版请完整解压后再打开 `AstraLyrics.exe`。发行包未做代码签名，可按同一版本的 `SHA256SUMS.txt` 核对文件。
 
+Windows 下，`AstraLyrics.exe` 同目录有 `portable.flag` 文件时，设置和封面缓存存入同目录的 `Data` 文件夹。请解压到可写位置。便携版不读取或修改安装版的设置和登录，Spotify Client ID 与授权令牌只在本次运行中使用，退出后需重新连接。未登录时仍可跟随本机 Spotify 播放。
+
 Debian 13 amd64 下载 DEB 后，在下载目录运行以下命令。
 
 ```sh

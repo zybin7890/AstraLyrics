@@ -1,6 +1,8 @@
 #include "tokenstore.h"
 
 #ifdef Q_OS_WIN
+#include "appstorage.h"
+
 // clang-format off
 #include <windows.h>
 #include <wincred.h>
@@ -10,6 +12,8 @@ namespace tokenstore
 static constexpr wchar_t Key[] = L"AstraLyrics/Spotify:refresh";
 QByteArray               read ()
 {
+    if ( AppStorage::portable () )
+        return {};
     PCREDENTIALW c = nullptr;
     if ( !CredReadW ( Key, CRED_TYPE_GENERIC, 0, &c ) )
         return {};
@@ -19,6 +23,9 @@ QByteArray               read ()
 }
 bool save ( QByteArray value )
 {
+    // Disconnecting a portable session must never delete the installed account.
+    if ( AppStorage::portable () )
+        return value.isEmpty ();
     if ( value.isEmpty () )
         return CredDeleteW ( Key, CRED_TYPE_GENERIC, 0 ) || GetLastError () == ERROR_NOT_FOUND;
     if ( value.size () > CRED_MAX_CREDENTIAL_BLOB_SIZE )

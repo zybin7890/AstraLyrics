@@ -1,5 +1,6 @@
 #include "window.h"
 
+#include <appstorage.h>
 #include <cstdio>
 #include <iterator>
 #include <QApplication>
@@ -7,7 +8,6 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QStandardPaths>
 #include <QTranslator>
 #ifdef Q_OS_WIN
 // clang-format off
@@ -87,7 +87,8 @@ int main ( int argc, char** argv )
     QCoreApplication::setApplicationVersion ( ASTRA_LYRICS_VERSION );
     QApplication::setApplicationDisplayName ( "Astra Lyrics" );
     QApplication::setWindowIcon ( QIcon ( ":/astra/app.png" ) );
-    const auto translations = QCoreApplication::applicationDirPath () + "/translations";
+    const auto appDir       = QCoreApplication::applicationDirPath ();
+    const auto translations = appDir + "/translations";
     // The memory overload borrows its input. Keep the mapping alive past the translator.
     QFile       catalog ( translations + "/qtbase_zh_CN.qm" );
     QTranslator system;
@@ -138,7 +139,7 @@ int main ( int argc, char** argv )
 #else
     cli.process ( app );
 #endif
-    const auto path = QStandardPaths::writableLocation ( QStandardPaths::AppConfigLocation );
+    const auto path = AppStorage::configure ( appDir );
     QDir ().mkpath ( path );
     Lyrics::Window window ( QDir ( path ).absoluteFilePath ( "preferences.ini" ) );
     window.begin ( cli.isSet ( "follow" ) ? QStringList () : cli.positionalArguments (), cli.isSet ( "demo" ) );

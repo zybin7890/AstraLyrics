@@ -1,5 +1,6 @@
 #include "spotifyclient.h"
 
+#include "appstorage.h"
 #include "playlistwriter.h"
 #include "soloist.h"
 #include "spotifycache.h"
@@ -72,6 +73,10 @@ QNetworkRequest request ( const QUrl& url )
 QString page ( int offset )
 {
     return "?limit=50&offset=" + QString::number ( qMax ( 0, offset ) );
+}
+bool rememberHome ()
+{
+    return !AppStorage::portable () && QSettings ().value ( "Spotify/remembered", false ).toBool ();
 }
 } // namespace
 
@@ -247,7 +252,7 @@ struct SpotifyClient::Impl
     }
     void restore ()
     {
-        if ( restored )
+        if ( restored || AppStorage::portable () )
             return;
         restored = true;
         QSettings s;
@@ -270,7 +275,9 @@ struct SpotifyClient::Impl
         login->setText ( waiting ? "等待授权…" : linked () ? "已连接" : "在浏览器中连接" );
         if ( hint && !waiting )
             hint->setText (
-                linked () ? "已连接 Spotify，可以读取歌单和播放设备。" : "本机播放 Spotify 即可跟随歌词，无需在此授权。"
+                !linked ()                ? "本机播放 Spotify 即可跟随歌词，无需在此授权。"
+                : AppStorage::portable () ? "已连接 Spotify。便携版仅在本次运行中保留登录。"
+                                          : "已连接 Spotify，可以读取歌单和播放设备。"
             );
     }
     void inform ( const QString& error )
@@ -323,7 +330,8 @@ struct SpotifyClient::Impl
         localHomeRead = false;
         emit q.recentReady ( {} );
         emit q.playlistsReady ( {} );
-        QSettings ().remove ( "Spotify/remembered" );
+        if ( !AppStorage::portable () )
+            QSettings ().remove ( "Spotify/remembered" );
         const bool erased = tokenstore::save ( {} );
         emit       q.connectionChanged ( false );
         if ( solo.active () )
@@ -500,13 +508,16 @@ struct SpotifyClient::Impl
                 if ( first || !newRefresh.isEmpty () )
                     refresh = newRefresh;
                 const bool persistent = !refresh.isEmpty () && tokenstore::save ( refresh );
-                QSettings  s;
-                s.setValue ( "Spotify/client", id );
-                s.setValue ( "Spotify/remembered", persistent );
+                if ( !AppStorage::portable () )
+                {
+                    QSettings s;
+                    s.setValue ( "Spotify/client", id );
+                    s.setValue ( "Spotify/remembered", persistent );
+                }
                 expiry.start ( qBound ( 15, json.value ( "expires_in" ).toInt ( 3600 ) - 75, 86400 ) * 1000 );
                 lastProblem.clear ();
                 refreshUi ();
-                if ( !persistent && hint )
+                if ( !persistent && hint && !AppStorage::portable () )
                     hint->setText ( "已连接，本次会话有效。系统密钥库不可用。" );
                 if ( !was )
                     emit q.connectionChanged ( true );
@@ -772,7 +783,7 @@ struct SpotifyClient::Impl
     {
         using Shelf   = SpotifyCache::Shelf;
         homeRequested = true;
-        if ( !localHomeRead && QSettings ().value ( "Spotify/remembered", false ).toBool () )
+        if ( !localHomeRead && rememberHome () )
         {
             localHomeRead        = true;
             const auto recent    = SpotifyCache::read ( Shelf::Recent );
@@ -808,7 +819,7 @@ struct SpotifyClient::Impl
                         if ( distinct.size () == 20 )
                             break;
                     }
-                    if ( QSettings ().value ( "Spotify/remembered", false ).toBool () )
+                    if ( rememberHome () )
                         SpotifyCache::write ( key, distinct );
                     if ( key == Shelf::Recent )
                         emit q.recentReady ( distinct );

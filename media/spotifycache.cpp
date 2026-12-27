@@ -1,5 +1,6 @@
 #include "spotifycache.h"
 
+#include "appstorage.h"
 #include "spotifydata.h"
 
 #include <QBuffer>
@@ -13,7 +14,6 @@
 #include <QNetworkDiskCache>
 #include <QNetworkReply>
 #include <QSaveFile>
-#include <QStandardPaths>
 #include <QtConcurrentRun>
 #include <QTimer>
 
@@ -21,7 +21,7 @@ namespace
 {
 QString location ()
 {
-    const auto base = QStandardPaths::writableLocation ( QStandardPaths::CacheLocation );
+    const auto base = AppStorage::cacheDirectory ();
     if ( base.isEmpty () )
         return {};
     return QDir ( base ).filePath ( "spotify" );

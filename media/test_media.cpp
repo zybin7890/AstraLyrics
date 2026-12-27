@@ -1,3 +1,4 @@
+#include "appstorage.h"
 #include "lyricslookup.h"
 #include "mediabackend.h"
 #include "spotifycache.h"
@@ -10,6 +11,7 @@
 #include <QJsonDocument>
 #include <QSignalSpy>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QtTest/QTest>
 
 namespace lyric_data
@@ -601,6 +603,68 @@ private slots:
         QTest::qWait ( 350 );
         QCOMPARE ( count, frozen );
     }
+#ifdef Q_OS_WIN
+    void portable ()
+    {
+        QTemporaryDir tmp;
+        QVERIFY ( tmp.isValid () );
+        QCoreApplication::setOrganizationName ( "AstraSuiteTest" );
+        QCoreApplication::setApplicationName ( "LyricsPortableTest" );
+        QStandardPaths::setTestModeEnabled ( true );
+        const auto original = QSettings::defaultFormat ();
+        const auto dir      = tmp.filePath ( "便携 版" );
+        QVERIFY ( QDir ().mkpath ( dir + "/portable.flag" ) );
+        QCOMPARE (
+            AppStorage::configure ( dir ),
+            QStandardPaths::writableLocation ( QStandardPaths::AppConfigLocation )
+        );
+        QCOMPARE ( QSettings::defaultFormat (), original );
+        QVERIFY ( !AppStorage::portable () );
+
+        // A simulated machine-wide fallback must not leak into portable QSettings.
+        QSettings::setPath ( QSettings::IniFormat, QSettings::SystemScope, tmp.filePath ( "machine" ) );
+        QSettings machine (
+            QSettings::IniFormat,
+            QSettings::SystemScope,
+            QCoreApplication::organizationName (),
+            QCoreApplication::applicationName ()
+        );
+        machine.setValue ( "Soloist/enabled", true );
+        machine.sync ();
+        QCOMPARE ( machine.status (), QSettings::NoError );
+        QVERIFY ( QDir ( dir ).rmdir ( "portable.flag" ) );
+        QFile flag ( dir + "/portable.flag" );
+        QVERIFY ( flag.open ( QIODevice::WriteOnly ) );
+        flag.close ();
+        const auto data = AppStorage::configure ( dir );
+        QCOMPARE ( data, dir + "/Data" );
+        QVERIFY ( AppStorage::portable () );
+        QVERIFY ( flag.remove () );
+        QSettings settings;
+        QCOMPARE ( settings.format (), QSettings::IniFormat );
+        QVERIFY ( settings.fileName ().startsWith ( data + "/" ) );
+        QVERIFY ( !settings.contains ( "Soloist/enabled" ) );
+        settings.setValue ( "Soloist/enabled", false );
+        settings.setValue ( "Spotify/remembered", true );
+        settings.sync ();
+        QCOMPARE ( settings.status (), QSettings::NoError );
+        QVERIFY ( machine.value ( "Soloist/enabled" ).toBool () );
+
+        using Shelf = SpotifyCache::Shelf;
+        const SpotifyItem song{ "Test", "Fixture", {}, "spotify:track:abcABC0123456789abcdef" };
+        SpotifyCache::write ( Shelf::Recent, { song } );
+        const QString file = data + "/Cache/spotify/recent.json";
+        QVERIFY ( QFileInfo::exists ( file ) );
+        QCOMPARE ( SpotifyCache::read ( Shelf::Recent ).size (), 1 );
+        SpotifyClient client;
+        QSignalSpy    recent ( &client, &SpotifyClient::recentReady );
+        client.loadHome ();
+        QCOMPARE ( recent.count (), 0 );
+        SpotifyCache cache;
+        cache.clear ();
+        QVERIFY ( !QFileInfo::exists ( file ) );
+    }
+#endif
 };
 QTEST_GUILESS_MAIN ( MediaTest )
 #include "test_media.moc"
