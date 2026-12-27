@@ -1,8 +1,10 @@
 #include "window.h"
 
 #include <algorithm>
+#include <functional>
 #include <QAbstractListModel>
 #include <QDialog>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QListView>
 #include <QPainter>
@@ -60,6 +62,27 @@ public:
 private:
     const QList<Line> lines;
     QList<int>        rows;
+};
+
+// Space belongs to the selected cue. Handle the key-down here even if the
+// platform has not yet switched its shortcut context to the modal window.
+class CueList final : public QListView
+{
+public:
+    std::function<void ()> align;
+
+protected:
+    void keyPressEvent ( QKeyEvent* event ) override
+    {
+        if ( align && event->key () == Qt::Key_Space && event->modifiers () == Qt::NoModifier )
+        {
+            event->accept ();
+            if ( !event->isAutoRepeat () )
+                align ();
+            return;
+        }
+        QListView::keyPressEvent ( event );
+    }
 };
 
 class CueDelegate final : public QStyledItemDelegate
@@ -173,7 +196,7 @@ void Window::showTiming ( int selected )
     clock->setFont ( textFont ( 13, QFont::DemiBold ) );
     header->addWidget ( clock );
 
-    auto* list = new QListView;
+    auto* list = new CueList;
     list->setObjectName ( "syncCues" );
     list->setAccessibleName ( QStringLiteral ( "选择校准歌词，听到开头时按空格" ) );
     list->setUniformItemSizes ( true );
@@ -290,7 +313,7 @@ void Window::showTiming ( int selected )
             }
         );
         connect ( list->selectionModel (), &QItemSelectionModel::currentChanged, &dialog, hint );
-        auto align = [ =, this ]
+        list->align = [ =, this ]
         {
             // Sample the uncorrected playback clock on key-down, before any UI refresh.
             const auto at  = play.position ();
@@ -306,10 +329,7 @@ void Window::showTiming ( int selected )
             box->setValue ( int ( shift ) );
             guide->setText ( QStringLiteral ( "已对齐到 %1，可继续微调。" ).arg ( stamp ( at ) ) );
         };
-        connect ( sync, &QPushButton::pressed, &dialog, align );
-        auto* tap = new QShortcut ( QKeySequence ( Qt::Key_Space ), &dialog );
-        tap->setAutoRepeat ( false );
-        connect ( tap, &QShortcut::activated, &dialog, align );
+        connect ( sync, &QPushButton::pressed, &dialog, list->align );
     }
     const int result = dialog.exec ();
     if ( play.identity () != id )

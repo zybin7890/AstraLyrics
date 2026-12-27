@@ -2325,6 +2325,10 @@ private slots:
                 QCOMPARE ( list->currentIndex ().data ().toString (), "灯火落进水里" );
                 snapshot ( *dialog, "timing-pick" );
                 QTest::keyClick ( list, Qt::Key_Down );
+                QCOMPARE ( list->currentIndex ().data ().toString (), "今夜不靠岸" );
+                QKeyEvent held ( QEvent::KeyPress, Qt::Key_Space, Qt::NoModifier, " ", true );
+                QApplication::sendEvent ( list, &held );
+                QCOMPARE ( box->value (), 100 );
                 QElapsedTimer watch;
                 watch.start ();
                 QTest::keyClick ( list, Qt::Key_Space );
