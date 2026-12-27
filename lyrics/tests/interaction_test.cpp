@@ -1817,6 +1817,266 @@ private slots:
             QVERIFY ( !f->isVisible () );
         }
     }
+    void floatingLongLines_data ()
+    {
+        QTest::addColumn<int> ( "kind" );
+        QTest::newRow ( "desktop" ) << 0;
+        QTest::newRow ( "island" ) << 1;
+        QTest::newRow ( "dock" ) << 2;
+    }
+    void floatingLongLines ()
+    {
+        QFETCH ( int, kind );
+        const QString name = QTest::currentDataTag ();
+        const auto    path = temporary.filePath ( name + ".ini" );
+        QSettings     settings ( path, QSettings::IniFormat );
+        settings.setValue ( "float/" + name + "/width", 292 );
+        settings.sync ();
+        Window win ( path );
+        win.show ();
+        auto& play = win.transport ();
+        play.sample ();
+        const QString line = "起点在海岸尽头的石桥，沿着发光的足迹穿过小巷，最后一盏路灯写着终点";
+        play.useDocument (
+            Document::parse (
+                "[00:00.00]天刚亮\n[00:00.00]First light\n[00:08.00]" + line
+                + "\n[00:08.00]The long path home\n[00:18.00]抵达\n[00:24.00]再见"
+            )
+        );
+        play.seek ( 300 );
+        win.showSong ( false );
+        win.toggleFloating ( kind );
+        Floating* f = nullptr;
+        for ( auto* w : QApplication::topLevelWidgets () )
+            if ( w->isVisible () && w->objectName () == name )
+                f = qobject_cast<Floating*> ( w );
+        QVERIFY ( f );
+        QVERIFY ( QTest::qWaitForWindowExposed ( f ) );
+        f->setExpansion ( 0 );
+        QCOMPARE ( f->width (), 292 );
+        if ( kind == 0 )
+        {
+            PaintTrace trace;
+            f->installEventFilter ( &trace );
+            play.toggle ();
+            processFor ( 130 );
+            trace.start ();
+            processFor ( 300 );
+            stats[ "staticDesktopPaints300ms" ] = trace.stamps.size ();
+            f->removeEventFilter ( &trace );
+            QVERIFY ( play.position () > 500 );
+            play.toggle ();
+        }
+        auto frame = [ & ] ( qint64 ms, const QString& stage )
+        {
+            play.seek ( ms );
+            snapshot ( *f, name + "-" + stage );
+            return f->grab ().toImage ();
+        };
+        const auto start  = frame ( 8100, "start" );
+        const auto middle = frame ( 13000, "middle" );
+        const auto end    = frame ( 17800, "end" );
+        QCOMPARE ( f->accessibleDescription (), line );
+        QVERIFY ( start != middle && middle != end && start != end );
+        play.seek ( 13000 );
+        QCOMPARE ( f->grab ().toImage (), middle );
+        if ( kind == 0 )
+            QVERIFY ( stats[ "staticDesktopPaints300ms" ].toInt () <= 2 );
+        play.sample ();
+        const auto firstWord = frame ( 26500, "words-start" );
+        const auto halfWord  = frame ( 28900, "words-middle" );
+        const auto lastWord  = frame ( 31420, "words-end" );
+        // Exclude the translation and cover, which can change independently of the word highlight.
+        const auto highlight = [ kind ] ( const QImage& image )
+        {
+            const auto scale  = image.devicePixelRatio ();
+            const int  left   = qRound ( ( kind == 0 ? 12 : 54 ) * scale );
+            const int  right  = image.width () - qRound ( ( kind == 0 ? 12 : 46 ) * scale );
+            const int  top    = kind == 0 ? qRound ( 36 * scale ) : 0;
+            const int  bottom = kind == 0 ? qRound ( 84 * scale ) : image.height ();
+            int        count  = 0;
+            for ( int y = top; y < bottom; ++y )
+                for ( int x = left; x < right; ++x )
+                {
+                    const auto c = image.pixelColor ( x, y );
+                    if ( kind == 0 ? c.green () - c.red () > 50 && c.alpha () > 150 : c.red () > 185 )
+                        ++count;
+                }
+            return count;
+        };
+        const auto half = highlight ( halfWord );
+        QVERIFY ( highlight ( firstWord ) < half && half < highlight ( lastWord ) );
+        if ( kind == 0 )
+        {
+            const auto subtitle = QRect (
+                0,
+                qRound ( 86 * firstWord.devicePixelRatio () ),
+                firstWord.width (),
+                qRound ( 29 * firstWord.devicePixelRatio () )
+            );
+            QVERIFY ( firstWord.copy ( subtitle ) != lastWord.copy ( subtitle ) );
+        }
+        f->close ();
+        play.useDocument ( Document::parse ( "[00:00.000]第一行\n[00:03.000]新的一行" ) );
+        play.seek ( 3500 );
+        win.toggleFloating ( kind );
+        QCOMPARE ( f->accessibleDescription (), "新的一行" );
+    }
+    void calibrateLyrics ()
+    {
+        const auto settingsPath = temporary.filePath ( "sync.ini" );
+        Window     win ( settingsPath );
+        win.resize ( 390, 460 );
+        win.show ();
+        QVERIFY ( QTest::qWaitForWindowExposed ( &win ) );
+        auto& play = win.transport ();
+        QVERIFY ( !play.connection ().isEnabled () );
+        write (
+            "听潮.lrc",
+            "[ti:灯塔与潮声]\n[offset:250]\n[00:00.00]风从海上来\n[00:04.00]\n[00:07.00]灯火落进水里\n[00:12.00]"
+            "今夜不靠岸\n[00:17.35]海岸线渐渐消失在晨曦中\n[01:31.000]天亮以后"
+        );
+        const auto file = temporary.filePath ( "听潮.lrc" );
+        play.openLyrics ( file, true );
+        play.seek ( 8200 );
+        play.setOffset ( 100 );
+        win.showSong ( false );
+        auto* canvas = win.findChild<Canvas*> ();
+        QVERIFY ( canvas );
+        const auto key = "songs/" + QString::fromLatin1 ( QUrl::toPercentEncoding ( play.identity () ) ) + "/offset";
+        QSettings  stored ( settingsPath, QSettings::IniFormat );
+        QCOMPARE ( stored.value ( key ).toInt (), 100 );
+        auto invoke = [ & ] ( auto action, bool menu = false )
+        {
+            win.activateWindow ();
+            QVERIFY ( QTest::qWaitForWindowActive ( &win ) );
+            bool    done = false;
+            QObject guard;
+            auto    test = [ & ]
+            {
+                auto* dialog = qobject_cast<QDialog*> ( QApplication::activeModalWidget () );
+                QVERIFY ( dialog );
+                const auto close = qScopeGuard (
+                    [ & ]
+                    {
+                        if ( dialog->isVisible () )
+                            dialog->reject ();
+                    }
+                );
+                QCOMPARE ( dialog->objectName (), "timingDialog" );
+                dialog->activateWindow ();
+                QVERIFY ( QTest::qWaitForWindowActive ( dialog ) );
+                auto* cues = dialog->findChild<QListView*> ( "syncCues" );
+                auto* box  = dialog->findChild<QSpinBox*> ( "trackOffset" );
+                QVERIFY ( cues && box );
+                QVERIFY ( dialog->width () <= win.width () );
+                action ( dialog, cues, box );
+                done = true;
+            };
+            if ( menu )
+            {
+                const auto line = canvas->rectFor ( 3 ).center ().toPoint ();
+                QCOMPARE ( canvas->indexUnder ( line ), 3 );
+                QTimer::singleShot (
+                    50,
+                    &guard,
+                    [ & ]
+                    {
+                        auto* popup = qobject_cast<QMenu*> ( QApplication::activePopupWidget () );
+                        QVERIFY ( popup );
+                        for ( auto* item : popup->actions () )
+                            if ( item->text ().contains ( "按这句校准" ) )
+                            {
+                                popup->setActiveAction ( item );
+                                QTimer::singleShot ( 50, &guard, test );
+                                QTest::keyClick ( popup, Qt::Key_Return );
+                                return;
+                            }
+                        popup->close ();
+                        QFAIL ( "Missing calibration command" );
+                    }
+                );
+                QTest::mouseClick ( canvas, Qt::RightButton, Qt::NoModifier, line );
+            }
+            else
+            {
+                QTimer::singleShot ( 50, &guard, test );
+                QTest::keyClick ( &win, Qt::Key_T, Qt::ControlModifier | Qt::ShiftModifier );
+            }
+            QVERIFY ( done );
+        };
+        invoke (
+            [ & ] ( QDialog* dialog, QListView* list, QSpinBox* box )
+            {
+                QCOMPARE ( list->model ()->rowCount (), 5 );
+                QCOMPARE ( list->currentIndex ().data ().toString (), "灯火落进水里" );
+                snapshot ( *dialog, "timing-pick" );
+                QTest::keyClick ( list, Qt::Key_Down );
+                QElapsedTimer watch;
+                watch.start ();
+                QTest::keyClick ( list, Qt::Key_Space );
+                stats[ "alignmentKeyMs" ] = watch.nsecsElapsed () / 1.e6;
+                QCOMPARE ( box->value (), 3550 );
+                QCOMPARE ( play.offset (), 3550 );
+                QCOMPARE ( play.currentLine (), 3 );
+                QCOMPARE ( play.position (), 8200 );
+                QVERIFY ( !play.playing () );
+                QCOMPARE ( stored.value ( key ).toInt (), 100 );
+                snapshot ( *dialog, "timing-aligned" );
+                QTest::keyClick ( list, Qt::Key_End );
+                QTest::keyClick ( list, Qt::Key_Space );
+                QCOMPARE ( play.offset (), 3550 );
+                QVERIFY ( dialog->findChild<QLabel*> ( "guide" )->text ().contains ( "60" ) );
+                QTest::keyClick ( dialog, Qt::Key_Escape );
+            }
+        );
+        QCOMPARE ( play.offset (), 100 );
+        processFor ( 700 );
+        invoke (
+            [ & ] ( QDialog* dialog, QListView* list, QSpinBox* box )
+            {
+                QCOMPARE ( list->currentIndex ().data ().toString (), "今夜不靠岸" );
+                QTest::mouseClick ( dialog->findChild<QPushButton*> ( "syncCue" ), Qt::LeftButton );
+                QCOMPARE ( box->value (), 3550 );
+                QTest::mouseClick ( dialog->findChild<QPushButton*> ( "later" ), Qt::LeftButton );
+                QCOMPARE ( play.offset (), 3450 );
+                QTest::mouseClick ( dialog->findChild<QPushButton*> ( "applyTiming" ), Qt::LeftButton );
+            },
+            true
+        );
+        QCOMPARE ( stored.value ( key ).toInt (), 3450 );
+        play.openLyrics ( file, true );
+        QCOMPARE ( play.offset (), 3450 );
+        play.seek ( 7800 );
+        play.toggle ();
+        win.resize ( 880, 590 );
+        invoke (
+            [ & ] ( QDialog* dialog, QListView* list, QSpinBox* )
+            {
+                QTest::keyClick ( list, Qt::Key_Home );
+                QTest::keyClick ( list, Qt::Key_Down );
+                const auto before = play.position ();
+                QTest::keyClick ( list, Qt::Key_Space );
+                const auto after = play.position ();
+                QVERIFY ( play.playing () );
+                QVERIFY ( play.offset () <= 6750 - before && play.offset () >= 6750 - after );
+                snapshot ( *dialog, "timing-playing" );
+                play.sample ();
+                QVERIFY ( !dialog->isVisible () );
+            }
+        );
+        QCOMPARE ( play.offset (), 0 );
+        QCOMPARE ( stored.value ( key ).toInt (), 3450 );
+        play.useDocument ( Document::parse ( "一行文字\n另一行" ) );
+        invoke (
+            [ & ] ( QDialog* dialog, QListView* list, QSpinBox* )
+            {
+                QVERIFY ( !list->isVisible () );
+                QVERIFY ( !dialog->findChild<QPushButton*> ( "syncCue" )->isVisible () );
+                dialog->reject ();
+            }
+        );
+    }
     void editorSilentTiming ()
     {
         auto& play = main->transport ();

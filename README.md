@@ -43,6 +43,10 @@ Astra Lyrics 是独立客户端。Spotify 为 Spotify AB 的商标。软件包�
 
 <p><img src="docs/search.png" width="70%" alt="综合搜索示例"> <img src="docs/search-compact.png" width="25%" alt="窄窗口中的综合搜索"></p>
 
+## 整首歌词偏早或偏晚
+
+按 Ctrl+Shift+T，或右键点歌词选“按这句校准时间”。选中一句，听到开头时按空格，整首歌词就会跟着对齐，播放进度保持不变。点“应用”保存，按 Esc 恢复。桌面歌词和小浮窗里的长句也会按播放进度平移。
+
 ## 自己给歌词打时间点
 
 按 Ctrl+E，把每行歌词写在单独一行。跟随播放器按 Ctrl+Enter 标记整行，也可从行首按 F8 逐字标记，行尾再按一次结束。按 F7 回到本行，Ctrl+Z 撤销。断开播放器时，F6 可以启动或暂停静音计时。

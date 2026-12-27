@@ -138,7 +138,7 @@ private:
     void      showProfile ();
     void      showMenu ( QPoint position, int selected = -1, bool context = false );
     void      showDevices ();
-    void      showTiming ();
+    void      showTiming ( int selected = -1 );
     void      showPreferences ( int tab = 0 );
     void      showEditor ( int selected = -1 );
     void      showFind ();

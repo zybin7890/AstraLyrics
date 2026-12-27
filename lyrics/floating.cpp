@@ -104,6 +104,7 @@ Floating::Floating ( Kind kind, Playback& player, QSettings& settings, Style& s,
     );
     connect ( &play, &Playback::changed, this, &Floating::refresh );
     connect ( &play, &Playback::lyricsChanged, this, &Floating::refresh );
+    connect ( &play, &Playback::positionReset, this, &Floating::refresh );
     connect (
         &play,
         &Playback::coverChanged,
@@ -116,7 +117,6 @@ Floating::Floating ( Kind kind, Playback& player, QSettings& settings, Style& s,
     );
     thumb = coverSquare ( play.cover (), 128 );
     relocate ();
-    refresh ();
 }
 
 QString Floating::key () const
@@ -135,8 +135,8 @@ void Floating::toggle ()
     else
     {
         relocate ();
-        refresh ();
         show ();
+        refresh ();
         raise ();
     }
 }
@@ -227,18 +227,23 @@ QString Floating::secondaryText () const
 
 void Floating::refresh ()
 {
-    if ( !isVisible () && current != -2 )
+    if ( !isVisible () )
         return;
     previous->setEnabled ( play.canPrevious () );
     next->setEnabled ( play.canNext () );
     togglePlay->setGlyph ( play.playing () ? "pause" : "play" );
     togglePlay->setEnabled ( play.canPlay () );
-    if ( current != play.currentLine () )
-    {
-        current = play.currentLine ();
-        setAccessibleDescription ( activeText () );
-    }
+    current = play.currentLine ();
+    setAccessibleDescription ( activeText () );
     update ();
+}
+
+void Floating::advance ()
+{
+    if ( current != play.currentLine () )
+        refresh ();
+    else if ( movingCaption || ( type != Kind::Desktop && look.animate ) || !play.playing () )
+        update ();
 }
 
 void Floating::animate ( bool expand )
@@ -287,75 +292,143 @@ void Floating::setExpansion ( qreal amount )
     update ();
 }
 
-void Floating::paintCaption ( QPainter& p, const QRectF& rect, int size, bool outline )
+void Floating::Caption::prepare ( const QString& text, QFont face, int space, bool allowScroll, bool fit )
 {
-    QString       caption = activeText ().simplified ();
-    auto          font    = textFont ( size, QFont::Bold, look.family );
-    QFontMetricsF fm ( font );
-    const int     index    = play.currentLine ();
-    const bool    timed    = index >= 0 && look.words && !play.document ().lines[ index ].words.isEmpty ();
-    double        fraction = 1;
+    if ( width == space && font == face && source == text && scroll == allowScroll )
+        return;
+    width  = space;
+    font   = face;
+    source = text;
+    scroll = allowScroll;
+    // Reuse the shaped glyphs for the highlight, shadow passes and subsequent frames.
+    QString display = text;
+    display.replace ( '\n', ' ' ).replace ( '\r', ' ' );
+    if ( fit )
+    {
+        const auto span = QFontMetricsF ( face ).horizontalAdvance ( display );
+        if ( span > space )
+        {
+            const int floor = scroll ? qMax ( 16, qRound ( face.pixelSize () * .8 ) ) : 16;
+            face.setPixelSize ( qMax ( floor, qFloor ( face.pixelSize () * space / span ) ) );
+        }
+    }
+    if ( !scroll )
+        display = QFontMetricsF ( face ).elidedText ( display, Qt::ElideRight, space );
+    layout.setText ( display );
+    layout.setFont ( face );
+    QTextOption options ( Qt::AlignLeft | Qt::AlignAbsolute );
+    options.setWrapMode ( QTextOption::NoWrap );
+    layout.setTextOption ( options );
+    layout.setCacheEnabled ( true );
+    layout.beginLayout ();
+    auto row = layout.createLine ();
+    if ( row.isValid () )
+        row.setNumColumns ( display.size () );
+    layout.endLayout ();
+}
+
+void Floating::paintCaption ( QPainter& p, const QRectF& rect, int size, bool subtitle )
+{
+    const bool  desktop   = type == Kind::Desktop;
+    const int   index     = play.currentLine ();
+    const auto* line      = index >= 0 ? &play.document ().lines.at ( index ) : nullptr;
+    const bool  timed     = line && !subtitle && look.words && !line->words.isEmpty ();
+    const bool  scrolling = timed || ( line && look.animate );
+    auto&       cache     = subtitle ? secondary : primary;
+    const auto  font      = textFont ( size, subtitle ? QFont::DemiBold : QFont::Bold, look.family );
+    cache.prepare (
+        subtitle ? secondaryText () : activeText (),
+        font,
+        qFloor ( rect.width () ),
+        scrolling,
+        desktop && !subtitle
+    );
+    if ( !cache.layout.lineCount () )
+        return;
+    const auto  row      = cache.layout.lineAt ( 0 );
+    const qreal span     = row.naturalTextWidth ();
+    const qreal overflow = span - rect.width ();
+    const auto  now      = play.lyricPosition ();
+    const bool  rtl      = cache.layout.text ().isRightToLeft ();
+    qreal       cursor   = 0;
     if ( timed )
     {
-        const auto&  line   = play.document ().lines[ index ];
-        const auto   cursor = line.progress ( play.lyricPosition () );
-        const int    start  = qFloor ( cursor );
-        const double d      = fm.horizontalAdvance ( line.text.left ( start ) );
-        const auto   next   = fm.horizontalAdvance ( line.text.left ( start + 1 ) );
-        fraction            = qBound (
-            .0,
-            ( d + ( next - d ) * ( cursor - start ) ) / qMax ( 1., fm.horizontalAdvance ( line.text ) ),
-            1.
-        );
+        // Interpolate across complete cursor boundaries, including surrogate pairs and combining marks.
+        const auto pos = line->progress ( now );
+        const int  first =
+            cache.layout.previousCursorPosition ( qMin ( qFloor ( pos ) + 1, int ( line->text.size () ) ) );
+        const int   last     = cache.layout.nextCursorPosition ( first );
+        const qreal fraction = qBound ( 0., ( pos - first ) / qMax ( 1, last - first ), 1. );
+        cursor = row.cursorToX ( first ) + ( row.cursorToX ( last ) - row.cursorToX ( first ) ) * fraction;
     }
-    if ( outline && fm.horizontalAdvance ( caption ) > rect.width () )
+    qreal x = rect.center ().x () - span / 2;
+    if ( scrolling && overflow > 0 )
     {
-        size = qMax ( 16, qFloor ( size * rect.width () / fm.horizontalAdvance ( caption ) ) );
-        font.setPixelSize ( size );
-        fm = QFontMetricsF ( font );
+        // LRC timestamps describe an interval, not word timing. Pan the full text without claiming syllable sync.
+        const auto hold   = qMin<qint64> ( 520, ( line->end - line->start ) / 8 );
+        const auto amount = lyric_fraction ( now, line->start + hold, line->end - hold );
+        const auto offset =
+            timed ? qBound ( 0., cursor - rect.width () * .52, overflow ) : overflow * ( rtl ? 1. - amount : amount );
+        x = rect.left () - offset;
     }
+    movingCaption |= line && now < line->end && ( timed || ( scrolling && overflow > 0 ) );
     p.save ();
     p.setClipRect ( rect );
-    p.setFont ( font );
-    const double span = fm.horizontalAdvance ( caption );
-    double       x    = rect.center ().x () - span / 2;
-    if ( span > rect.width () )
+    const QPointF origin ( x, rect.center ().y () - row.height () * .5 );
+    const bool    left  = x < rect.left () - .5;
+    const bool    right = x + span > rect.right () + .5;
+    auto          ink   = [ & ] ( QColor before, QColor after )
     {
-        if ( timed )
-            x = rect.left () - qBound ( 0., span * fraction - rect.width () * .55, span - rect.width () );
+        if ( !left && !right && before == after )
+            return QPen ( before );
+        if ( rtl )
+            std::swap ( before, after );
+        const qreal low = left ? .05 : 0., high = right ? .95 : 1.;
+        const qreal at    = ( x + cursor - rect.left () ) / rect.width ();
+        const qreal blend = 5. / rect.width ();
+        if ( at <= low )
+            before = after;
+        else if ( at >= high )
+            after = before;
+        QLinearGradient gradient ( rect.topLeft (), rect.topRight () );
+        if ( left )
+            gradient.setColorAt ( 0., alpha ( before, 0 ) );
+        gradient.setColorAt ( low, before );
+        if ( before != after )
+        {
+            gradient.setColorAt ( qMax ( low, at - blend ), before );
+            gradient.setColorAt ( qMin ( high, at + blend ), after );
+        }
+        gradient.setColorAt ( high, after );
+        if ( right )
+            gradient.setColorAt ( 1., alpha ( after, 0 ) );
+        return QPen ( QBrush ( gradient ), 1 );
+    };
+    if ( desktop )
+    {
+        const auto shadow = alpha ( Qt::black, subtitle ? .85 : .64 );
+        p.setPen ( ink ( shadow, shadow ) );
+        if ( subtitle )
+        {
+            for ( int i = -1; i <= 1; ++i )
+                row.draw ( &p, origin + QPointF ( i, 1 ) );
+        }
         else
-        {
-            caption = fm.elidedText ( caption, Qt::ElideRight, qFloor ( rect.width () ) );
-            x       = rect.left ();
-        }
+            for ( int i = 0; i < 12; ++i )
+            {
+                const double angle = i * 3.14159265 / 6;
+                row.draw ( &p, origin + QPointF ( std::sin ( angle ) * 1.5, std::cos ( angle ) * 1.5 + 1 ) );
+            }
     }
-    QPointF baseline ( x, rect.center ().y () + ( fm.ascent () - fm.descent () ) * .5 );
-    if ( outline )
-    {
-        p.setPen ( alpha ( Qt::black, .64 ) );
-        for ( int i = 0; i < 12; ++i )
-        {
-            double angle = i * 3.14159265 / 6;
-            p.drawText ( baseline + QPointF ( std::sin ( angle ) * 1.5, std::cos ( angle ) * 1.5 + 1 ), caption );
-        }
-    }
-    QColor active = type == Kind::Desktop ? look.desktopColor : Qt::white;
-    if ( timed )
-    {
-        const double    edge = x + span * fraction;
-        QLinearGradient paint ( edge - 5, 0, edge + 5, 0 );
-        paint.setColorAt ( 0, active );
-        paint.setColorAt ( 1, white ( outline ? .9 : .50 ) );
-        p.setPen ( QPen ( QBrush ( paint ), 1 ) );
-    }
-    else
-        p.setPen ( active );
-    p.drawText ( baseline, caption );
+    const auto active = subtitle ? white ( .96 ) : desktop ? look.desktopColor : Qt::white;
+    p.setPen ( ink ( active, timed ? white ( desktop ? .9 : .50 ) : active ) );
+    row.draw ( &p, origin );
     p.restore ();
 }
 
 void Floating::paintEvent ( QPaintEvent* )
 {
+    movingCaption = false;
     QPainter p ( this );
     p.setRenderHints ( QPainter::Antialiasing | QPainter::TextAntialiasing | QPainter::SmoothPixmapTransform );
     p.setCompositionMode ( QPainter::CompositionMode_Source );
@@ -367,16 +440,9 @@ void Floating::paintEvent ( QPaintEvent* )
         p.setPen ( white ( hovered ? .18 : 0 ) );
         p.setBrush ( alpha ( QColor ( "#080d13" ), hovered ? .70 : ( 100 - look.transparency ) / 165. ) );
         p.drawRoundedRect ( area, 16, 16 );
-        paintCaption ( p, QRectF ( 12, 36, width () - 24, look.floatingSize * 1.46 ), look.floatingSize, true );
-        const auto f = textFont ( qRound ( look.floatingSize * .62 ), QFont::DemiBold, look.family );
-        p.setFont ( f );
+        paintCaption ( p, QRectF ( 12, 36, width () - 24, look.floatingSize * 1.46 ), look.floatingSize );
         const QRectF r ( 10, 35 + look.floatingSize * 1.46, width () - 20, look.floatingSize * .95 );
-        const auto str = p.fontMetrics ().elidedText ( secondaryText ().simplified (), Qt::ElideRight, width () - 20 );
-        p.setPen ( alpha ( Qt::black, .85 ) );
-        for ( int j = -1; j <= 1; ++j )
-            p.drawText ( r.translated ( j, 1 ), Qt::AlignCenter, str );
-        p.setPen ( white ( .96 ) );
-        p.drawText ( r, Qt::AlignCenter, str );
+        paintCaption ( p, r, qRound ( look.floatingSize * .62 ), true );
         return;
     }
     const bool island = type == Kind::Island;
@@ -388,7 +454,7 @@ void Floating::paintEvent ( QPaintEvent* )
     const int side = island ? 34 : 30;
     drawCover ( p, QRectF ( 10, y, side, side ), thumb, island ? 12 : 5, false );
     const auto middle = y + side * .5;
-    paintCaption ( p, QRectF ( side + 20, y - 3, width () - side - 66, side + 6 ), island ? 17 : 15, false );
+    paintCaption ( p, QRectF ( side + 20, y - 3, width () - side - 66, side + 6 ), island ? 17 : 15 );
     for ( int i = 0; i < 5; ++i )
     {
         double       wave = play.playing () && look.animate ? std::sin ( play.position () * .010 + i * 1.35 ) * .5 + .5
@@ -400,13 +466,8 @@ void Floating::paintEvent ( QPaintEvent* )
     }
     if ( island && progress > .4 )
     {
-        p.setFont ( textFont ( 13, QFont::Medium, look.family ) );
-        p.setPen ( white ( .74 * progress ) );
-        p.drawText (
-            QRect ( 18, 48, width () - 36, 24 ),
-            Qt::AlignCenter,
-            p.fontMetrics ().elidedText ( secondaryText ().simplified (), Qt::ElideRight, width () - 38 )
-        );
+        p.setOpacity ( .78 * progress );
+        paintCaption ( p, QRectF ( 18, 48, width () - 36, 24 ), 13, true );
     }
 }
 

@@ -111,6 +111,7 @@ public:
     );
     void applyCover ( const QImage& image );
     void lookup ( bool reset = false );
+    void previewOffset ( int ms );
     void setOffset ( int ms );
     void seek ( qint64 ms );
     void jumpTo ( int line );

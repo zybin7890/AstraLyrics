@@ -142,7 +142,17 @@ void Window::showMenu ( QPoint at, int selected, bool context )
             }
         );
         menu.addAction ( actionIcon ( "info" ), QStringLiteral ( "歌曲信息" ), this, &Window::showTrackInfo );
-        menu.addAction ( actionIcon ( "clock-3" ), QStringLiteral ( "调整歌词时间轴" ), this, &Window::showTiming );
+        menu.addAction (
+            actionIcon ( "clock-3" ),
+            canCopy && play.document ().timed ? QStringLiteral ( "按这句校准时间" )
+                                              : QStringLiteral ( "校准歌词时间\tCtrl+Shift+T" ),
+            this,
+            [ this, selected ]
+            {
+                showTiming ( selected );
+            }
+        );
+        connect ( &play, &Playback::lyricsChanged, &menu, &QMenu::close );
         if ( canCopy )
         {
             auto line = play.document ().lines[ selected ];
@@ -387,66 +397,6 @@ void Window::showDevices ()
     deviceMenu->addAction ( QStringLiteral ( "正在获取 Spotify 设备…" ) )->setEnabled ( false );
     deviceMenu->popup ( connectTool->mapToGlobal ( QPoint{ 0, -44 } ) );
     service->devices ();
-}
-
-void Window::showTiming ()
-{
-    QDialog dialog ( this );
-    dialog.setObjectName ( "timingDialog" );
-    dialog.setWindowTitle ( QStringLiteral ( "歌词时间轴" ) );
-    dialog.setMinimumWidth ( 398 );
-    auto* layout = new QVBoxLayout ( &dialog );
-    layout->setContentsMargins ( 23, 22, 23, 21 );
-    layout->setSpacing ( 15 );
-    auto* title = textLabel ( play.title (), 19, QFont::DemiBold );
-    layout->addWidget ( title );
-    auto* explanation = textLabel ( QStringLiteral ( "正值让歌词提前，负值让歌词延后。可直接按 [ 和 ] 微调。" ) );
-    layout->addWidget ( explanation );
-    auto* row      = new QHBoxLayout;
-    int   previous = play.offset ();
-    auto* box      = spin ( -60000, 60000, previous, " ms", 100 );
-    box->setObjectName ( "trackOffset" );
-    auto* minus = new QPushButton ( QStringLiteral ( "延后 0.1 秒" ) );
-    auto* plus  = new QPushButton ( QStringLiteral ( "提前 0.1 秒" ) );
-    auto* reset = new QPushButton ( QStringLiteral ( "重置" ) );
-    row->addWidget ( minus );
-    row->addWidget ( box, 1 );
-    row->addWidget ( plus );
-    row->addWidget ( reset );
-    layout->addLayout ( row );
-    const auto id = play.identity ();
-    connect (
-        box,
-        &QSpinBox::valueChanged,
-        &dialog,
-        [ this, id ] ( int ms )
-        {
-            if ( play.identity () == id )
-                play.setOffset ( ms );
-        }
-    );
-    connect ( minus, &QPushButton::clicked, box, &QSpinBox::stepDown );
-    connect ( plus, &QPushButton::clicked, box, &QSpinBox::stepUp );
-    connect (
-        reset,
-        &QPushButton::clicked,
-        box,
-        [ box ]
-        {
-            box->setValue ( 0 );
-        }
-    );
-    layout->addWidget ( dialogActions ( dialog ) );
-    connect ( &play, &Playback::trackChanged, &dialog, &QDialog::reject );
-    if ( dialog.exec () != QDialog::Accepted )
-    {
-        if ( play.identity () == id )
-            play.setOffset ( previous );
-        else if ( !id.isEmpty () )
-            prefs.setValue ( "songs/" + QString::fromLatin1 ( QUrl::toPercentEncoding ( id ) ) + "/offset", previous );
-    }
-    else
-        noticeOffset ();
 }
 
 void Window::showPreferences ( int tab )

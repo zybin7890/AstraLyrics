@@ -450,13 +450,21 @@ void Playback::useMatch (
     useDocument ( std::move ( replacement ) );
 }
 
-void Playback::setOffset ( int value )
+void Playback::previewOffset ( int value )
 {
-    correction = qBound ( -60000, value, 60000 );
-    if ( !id.isEmpty () )
-        prefs.setValue ( songSetting ( "offset" ), correction );
+    value = qBound ( -60000, value, 60000 );
+    if ( correction == value )
+        return;
+    correction = value;
     emit positionReset ();
     emit changed ();
+}
+
+void Playback::setOffset ( int value )
+{
+    previewOffset ( value );
+    if ( !id.isEmpty () )
+        prefs.setValue ( songSetting ( "offset" ), correction );
 }
 
 void Playback::seek ( qint64 ms )

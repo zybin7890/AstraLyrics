@@ -928,7 +928,7 @@ void Window::setupControls ()
         "offset",
         "clock-3",
         {},
-        QStringLiteral ( "歌词时间轴\t[  ]" ),
+        QStringLiteral ( "校准歌词时间\tCtrl+Shift+T" ),
         [ this ]
         {
             showTiming ();
@@ -1136,6 +1136,13 @@ void Window::setupShortcuts ()
         [ this ]
         {
             translate->click ();
+        }
+    );
+    command (
+        QKeySequence ( "Ctrl+Shift+T" ),
+        [ this ]
+        {
+            showTiming ();
         }
     );
     command (
@@ -1686,7 +1693,7 @@ void Window::tick ()
     canvas->tick ();
     for ( auto& f : floating )
         if ( f && f->isVisible () )
-            f->refresh ();
+            f->advance ();
     update ( elapsedRect );
     update ( totalRect );
 }
@@ -1702,7 +1709,7 @@ void Window::animate ()
         for ( auto& f : floating )
             if ( f && f->isVisible () )
             {
-                f->refresh ();
+                f->advance ();
                 floats = true;
             }
         frames.setInterval ( floats ? 25 : 250 );

@@ -3,6 +3,7 @@
 #include "surface.h"
 
 #include <QPropertyAnimation>
+#include <QTextLayout>
 #include <QWidget>
 
 namespace Lyrics
@@ -31,6 +32,7 @@ public:
     void    toggle ();
     void    relocate ( bool reset = false );
     void    refresh ();
+    void    advance ();
     QString key () const;
     qreal   expansion () const
     {
@@ -66,14 +68,24 @@ private:
     QPoint             dragOffset, down;
     QPropertyAnimation opening;
     qreal              progress     = 0;
-    int                compactWidth = 0, current = -2;
-    QImage             thumb;
-    QList<Tool*>       actions;
-    Tool *             togglePlay, *previous, *next;
-    QString            activeText () const;
-    QString            secondaryText () const;
-    void               animate ( bool expand );
-    void               paintCaption ( QPainter& p, const QRectF& rect, int pointSize, bool outline );
-    void               savePosition ();
+    int                compactWidth = 0, current = -1;
+    bool               movingCaption = false;
+    struct Caption
+    {
+        QTextLayout layout;
+        QString     source;
+        QFont       font;
+        int         width  = 0;
+        bool        scroll = false;
+        void        prepare ( const QString& text, QFont face, int space, bool allowScroll, bool fit );
+    } primary, secondary;
+    QImage       thumb;
+    QList<Tool*> actions;
+    Tool *       togglePlay, *previous, *next;
+    QString      activeText () const;
+    QString      secondaryText () const;
+    void         animate ( bool expand );
+    void         paintCaption ( QPainter& p, const QRectF& rect, int pointSize, bool subtitle = false );
+    void         savePosition ();
 };
 } // namespace Lyrics
