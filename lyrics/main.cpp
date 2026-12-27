@@ -1,5 +1,6 @@
 #include "window.h"
 
+#include <cstdio>
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QDir>
@@ -22,6 +23,13 @@ extern "C"
 
 int main ( int argc, char** argv )
 {
+#ifdef Q_OS_LINUX
+    if ( argc == 2 && ( qstrcmp ( argv[ 1 ], "--version" ) == 0 || qstrcmp ( argv[ 1 ], "-v" ) == 0 ) )
+    {
+        std::puts ( "AstraLyrics " ASTRA_LYRICS_VERSION );
+        return 0;
+    }
+#endif
 #ifdef Q_OS_WIN
     // MinGW can replace non-ACP characters with '?' and expand them as
     // wildcards before main. Both narrow argv and argc may already be wrong.
