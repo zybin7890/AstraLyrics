@@ -143,6 +143,9 @@ void Library::restoreRow ( int row, int scroll )
 {
     if ( !results->count () )
         return;
+    // The restored heading and filter change the viewport height. Finish that
+    // layout before Qt can clamp the saved offset to the old scroll range.
+    browser->layout ()->activate ();
     results->setCurrentRow ( qBound ( 0, row, results->count () - 1 ) );
     results->verticalScrollBar ()->setValue ( scroll );
     if ( auto* item = results->currentItem () )

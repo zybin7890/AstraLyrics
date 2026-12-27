@@ -1325,7 +1325,8 @@ private slots:
         QVERIFY ( rows->hasFocus () );
         rows->setCurrentRow ( 13 );
         rows->scrollToBottom ();
-        const auto filtered = rows->verticalScrollBar ()->value ();
+        const auto filtered    = rows->verticalScrollBar ()->value ();
+        const auto filteredTop = rows->visualItemRect ( rows->currentItem () ).top ();
         snapshot ( *main, "30-playlist-filter" );
         keyboard ( Qt::Key_Up, Qt::AltModifier, "移动曲目" );
         QCOMPARE ( rows->currentRow (), 13 );
@@ -1363,6 +1364,9 @@ private slots:
         QCOMPARE ( field->text (), QString ( "echo 岛屿" ) );
         QCOMPARE ( rows->currentRow (), 13 );
         QCOMPARE ( rows->verticalScrollBar ()->value (), filtered );
+        QCoreApplication::processEvents ();
+        QCOMPARE ( rows->verticalScrollBar ()->value (), filtered );
+        QCOMPARE ( rows->visualItemRect ( rows->currentItem () ).top (), filteredTop );
         menuOffers ( "menuMoveTrack", "35-playlist-move-menu" );
         bool offered = false;
         QTimer::singleShot (
