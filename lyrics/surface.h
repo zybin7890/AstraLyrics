@@ -75,7 +75,6 @@ public:
     int   iconPixels;
     qreal inkOpacity = 1.;
     bool  primary = false, danger = false, compact = false, leftAlign = false, green = false;
-    bool  pill = false;
     void  setShort ( bool narrow );
 
 protected:

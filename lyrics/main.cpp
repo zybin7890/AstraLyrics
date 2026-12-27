@@ -6,7 +6,6 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QStandardPaths>
-#include <QThreadPool>
 #include <QTranslator>
 #ifdef Q_OS_WIN
 // clang-format off
@@ -57,12 +56,6 @@ int main ( int argc, char** argv )
     QCoreApplication::setApplicationName ( "AstraLyrics" );
     QCoreApplication::setApplicationVersion ( ASTRA_LYRICS_VERSION );
     QApplication::setApplicationDisplayName ( "Astra Lyrics" );
-    QThreadPool::globalInstance ()->start (
-        []
-        {
-            Lyrics::Playback::sampleCover ();
-        }
-    );
     QApplication::setWindowIcon ( QIcon ( ":/astra/app.png" ) );
     const auto translations = QCoreApplication::applicationDirPath () + "/translations";
     // The memory overload borrows its input. Keep the mapping alive past the translator.

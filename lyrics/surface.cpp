@@ -598,21 +598,16 @@ void Tool::paintEvent ( QPaintEvent* )
         );
         ink = QColor ( "#1a2c32" );
     }
-    else if ( pill )
-    {
-        p.setBrush ( white ( hovered ? .19 : .105 ) );
-        p.drawRoundedRect ( area, area.height () / 2., area.height () / 2. );
-    }
     else if ( hovered || isChecked () || isDown () )
     {
-        p.setBrush ( danger && hovered ? QColor ( "#cf3847" ) : white ( isDown () ? .24 : isChecked () ? .18 : .105 ) );
-        p.drawRoundedRect ( area, 8, 8 );
+        p.setBrush ( danger && hovered ? QColor ( "#cf3847" ) : white ( isDown () ? .2 : isChecked () ? .115 : .08 ) );
+        p.drawRoundedRect ( area, 6, 6 );
     }
     if ( hasFocus () && window ()->testAttribute ( Qt::WA_KeyboardFocusChange ) )
     {
         p.setPen ( QPen ( white ( .8 ), 1.4 ) );
         p.setBrush ( Qt::NoBrush );
-        const auto radius = pill || primary ? area.height () / 2. : 8.;
+        const auto radius = primary ? area.height () / 2. : 6.;
         p.drawRoundedRect ( area, radius, radius );
     }
     const int  iw = symbol.isEmpty () ? 0 : iconPixels + ( textMode ? 7 : 0 );

@@ -25,6 +25,7 @@
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QScreen>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QSignalSpy>
@@ -1490,6 +1491,9 @@ private slots:
         QCOMPARE ( play.position (), 1830 );
         QCOMPARE ( play.document ().lines.first ().translation, "A beacon" );
         QVERIFY ( component ( "library" )->isVisible () );
+        QVERIFY ( component ( "homeLyrics" )->isAncestorOf ( component ( "lyricsCanvas" ) ) );
+        QVERIFY ( !component ( "closePanel" )->isVisible () );
+        click ( "nowPanel" );
         QVERIFY ( component ( "lyricsCanvas" )->isVisible () );
         QVERIFY ( !component ( "lyricsCanvas" )->geometry ().intersects ( component ( "library" )->geometry () ) );
         play.setOffset ( 220 );
@@ -1537,7 +1541,9 @@ private slots:
         if ( auto* notice = main->findChild<QLabel*> ( "timingNotice" ) )
             notice->hide ();
         click ( "closePanel" );
-        QVERIFY ( !component ( "lyricsCanvas" )->isVisible () );
+        QVERIFY ( !component ( "closePanel" )->isVisible () );
+        QVERIFY ( component ( "homeLyrics" )->isAncestorOf ( component ( "lyricsCanvas" ) ) );
+        QVERIFY ( component ( "lyricsCanvas" )->isVisible () );
         play.connection ().updated ( MediaTrack{} );
         QVERIFY ( play.document ().lines.isEmpty () );
         QVERIFY ( component ( "homeAction" )->isVisible () );
@@ -1588,6 +1594,174 @@ private slots:
         QVERIFY ( !play.connection ().isEnabled () );
         QTest::keyClick ( component ( "lyricsCanvas" ), Qt::Key_Space );
         QVERIFY ( !play.playing () );
+    }
+    void liveHome ()
+    {
+        const auto path = temporary.filePath ( "sheet.ini" );
+        Window     win ( path );
+        win.show ();
+        win.activateWindow ();
+        QVERIFY ( QTest::qWaitForWindowActive ( &win ) );
+        auto* library = win.findChild<Library*> ();
+        auto* canvas  = win.findChild<Canvas*> ();
+        auto* host    = win.findChild<QWidget*> ( "homeLyrics" );
+        auto& play    = win.transport ();
+        auto  find    = [ & ] ( const char* name )
+        {
+            return win.findChild<QWidget*> ( name );
+        };
+        auto press = [ & ] ( const char* name )
+        {
+            auto* control = find ( name );
+            QVERIFY ( control && control->isVisible () && control->isEnabled () );
+            QTest::mouseClick ( control, Qt::LeftButton );
+            QCoreApplication::processEvents ();
+        };
+        auto checkCommands = [ & ]
+        {
+            QList<QRect> targets;
+            for (
+                const auto* name :
+                { "homeSearch",
+                    "homeAccount",
+                    "homeOpen",
+                    "homeAction",
+                    "homeCover",
+                    "homeApple",
+                    "homeDesktop",
+                    "homeIsland",
+                    "homeDock" }
+            )
+            {
+                auto* b = find ( name );
+                if ( host->isVisible () && b == find ( "homeCover" ) )
+                {
+                    QVERIFY ( !b->isVisible () );
+                    continue;
+                }
+                QVERIFY2 ( b && b->isVisible () && b->isEnabled (), name );
+                const QRect area ( b->mapTo ( library, QPoint () ), b->size () );
+                QVERIFY2 ( library->rect ().contains ( area ), name );
+                QVERIFY2 ( b->visibleRegion ().contains ( b->rect ().center () ), name );
+                for ( const auto& target : targets )
+                    QVERIFY2 ( !target.intersects ( area ), name );
+                targets << area;
+            }
+        };
+        QVERIFY ( library && canvas && host );
+        for (
+            const auto& size :
+            { QSize ( 390, 460 ), QSize ( 540, 695 ), QSize ( 720, 490 ), QSize ( 920, 680 ), QSize ( 1150, 754 ) }
+        )
+        {
+            win.resize ( size );
+            QCoreApplication::processEvents ();
+            checkCommands ();
+            QVERIFY ( !canvas->isVisible () && !play.connection ().isEnabled () && !play.playing () );
+            if ( size.width () == 540 || size.width () == 720 )
+                snapshot ( win, "home-idle-" + QString::number ( size.width () ) );
+        }
+        press ( "homeSearch" );
+        QCOMPARE ( library->page (), Library::Page::Search );
+        QVERIFY ( find ( "searchSources" )->isVisible () );
+        press ( "nav0" );
+        press ( "homeAction" );
+        QCOMPARE ( play.mode (), Playback::Mode::Sample );
+        QVERIFY ( play.playing () );
+        QTest::keyClick ( canvas, Qt::Key_Space );
+        QVERIFY ( !play.playing () );
+        QTest::keyClick ( &win, Qt::Key_3, Qt::ControlModifier );
+        QVERIFY ( canvas->parentWidget () == host && canvas->isVisible () );
+        QVERIFY ( canvas->hasFocus () );
+        QVERIFY ( canvas->mapTo ( library, QPoint () ).x () >= 65 );
+        QVERIFY ( !find ( "closePanel" )->isVisible () );
+        checkCommands ();
+        snapshot ( win, "home-live" );
+        const auto next  = play.currentLine () + 1;
+        const auto point = canvas->rectFor ( next ).center ().toPoint ();
+        QVERIFY ( canvas->rect ().contains ( point ) );
+        QTest::mouseClick ( canvas, Qt::LeftButton, Qt::NoModifier, point );
+        QCOMPARE ( play.currentLine (), next );
+        QTest::keyClick ( canvas, Qt::Key_PageDown );
+        QVERIFY ( canvas->browsing () );
+        press ( "returnToSong" );
+        QVERIFY ( !canvas->browsing () );
+        press ( "nowPanel" );
+        QVERIFY ( canvas->isVisible () && canvas->parentWidget () == &win && !host->isVisible () );
+        snapshot ( win, "home-sidebar" );
+        press ( "closePanel" );
+        QVERIFY ( canvas->parentWidget () == host && canvas->isVisible () );
+        press ( "homeAction" );
+        QVERIFY ( canvas->isVisible () && !library->isVisible () && canvas->parentWidget () == &win );
+        win.showHome ();
+        win.resize ( 390, 460 );
+        QCoreApplication::processEvents ();
+        checkCommands ();
+        QVERIFY ( canvas->parentWidget () == host && canvas->isVisible () && canvas->height () >= 145 );
+        snapshot ( win, "home-live-390" );
+        press ( "homeApple" );
+        QVERIFY ( !library->isVisible () );
+        write (
+            "home-test.lrc",
+            "[ti:风经过街角]\n[ar:离线测试]\n[00:00.00]清晨的车站\n[00:01.20]有一班新车开来\n[00:05.00]我向窗外望去\n"
+        );
+        win.openFiles ( { temporary.filePath ( "home-test.lrc" ) } );
+        QCOMPARE ( play.mode (), Playback::Mode::Preview );
+        play.seek ( 1400 );
+        win.showHome ();
+        QVERIFY ( canvas->parentWidget () == host && canvas->isVisible () );
+        QCOMPARE ( play.currentLine (), 1 );
+        QVERIFY ( win.findChild<QLabel*> ( "homeTitle" )->text ().contains ( "街角" ) );
+        QVERIFY ( !play.connection ().isEnabled () );
+        snapshot ( win, "home-local-390" );
+        bool located = false;
+        QTimer::singleShot (
+            40,
+            &win,
+            [ & ]
+            {
+                if ( auto* dialog = qobject_cast<QDialog*> ( QApplication::activeModalWidget () ) )
+                {
+                    auto* field = dialog->findChild<QLineEdit*> ();
+                    auto* rows  = dialog->findChild<QListWidget*> ();
+                    if ( field && rows )
+                    {
+                        field->setText ( QStringLiteral ( "车站" ) );
+                        located = rows->count () == 1 && rows->currentRow () == 0;
+                    }
+                    dialog->accept ();
+                }
+            }
+        );
+        QTest::keyClick ( canvas, Qt::Key_F, Qt::ControlModifier );
+        QVERIFY ( located && canvas->browsing () );
+        press ( "returnToSong" );
+        // A wrapped line keeps the same seek target while its visible words advance.
+        auto  doc        = play.document ();
+        auto& line       = doc.lines[ 1 ];
+        line.text        = QStringLiteral ( "清晨的车窗外，风吹过了街道。" ).repeated ( 13 );
+        const auto start = line.start, end = line.end;
+        for ( const bool words : { false, true } )
+        {
+            if ( words )
+                for ( int i = 0; i < line.text.size (); ++i )
+                    line.words.append (
+                        { i,
+                            1,
+                            start + ( end - start ) * i / line.text.size (),
+                            start + ( end - start ) * ( i + 1 ) / line.text.size () }
+                    );
+            play.useDocument ( doc );
+            play.seek ( start + 5 );
+            QTRY_VERIFY ( canvas->rectFor ( 1 ).top () >= 0 );
+            const auto first = canvas->rectFor ( 1 );
+            QVERIFY ( first.height () > canvas->height () );
+            play.seek ( end - 5 );
+            QTRY_VERIFY ( canvas->rectFor ( 1 ).bottom () <= canvas->height () );
+            QVERIFY ( first.top () - canvas->rectFor ( 1 ).top () > canvas->height () / 2. );
+            QCOMPARE ( canvas->indexUnder ( canvas->rect ().center () ), 1 );
+        }
+        snapshot ( win, "home-wrap-390" );
     }
     void albumAndAnimation ()
     {
@@ -1743,6 +1917,10 @@ private slots:
         QVERIFY ( component ( "recentItem0" )->isVisible () );
         QVERIFY ( component ( "playlistItem0" )->isVisible () );
         QVERIFY ( !component ( "recentItem0" )->geometry ().intersects ( component ( "playlistItem0" )->geometry () ) );
+        auto* scroll = component ( "library" )->findChild<QScrollArea*> ();
+        QVERIFY ( scroll );
+        QTest::keyClick ( scroll->verticalScrollBar (), Qt::Key_End );
+        QTRY_VERIFY ( !component ( "playlistItem0" )->visibleRegion ().isEmpty () );
         snapshot ( *main, "13-synthetic-shelves" );
         service->recentReady ( {} );
         service->playlistsReady ( {} );
@@ -1755,7 +1933,7 @@ private slots:
             {
                 if ( auto* menu = qobject_cast<QMenu*> ( QApplication::activePopupWidget () ) )
                 {
-                    opened = menu->actions ().size () > 6;
+                    opened = menu->actions ().size () > 6 && menu->findChild<QAction*> ( "openSpotify" );
                     snapshot ( *menu, "14-menu" );
                     menu->close ();
                 }

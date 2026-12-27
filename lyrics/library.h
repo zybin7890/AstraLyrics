@@ -50,6 +50,7 @@ public:
     bool        focusPlaylistSearch ();
     bool        clearPlaylistSearch ();
     void        refresh ();
+    QWidget*    homeLyrics ( bool sidebar );
     void        searchSpotify ( const QString& term );
     void        editPlaylist ( const SpotifyItem& item = {} );
     void        openArtists ( const QList<SpotifyArtist>& artists, const QString& fallback, const QPoint& where );
@@ -59,6 +60,7 @@ public:
 signals:
     void showSong ( bool immersive );
     void importRequested ();
+    void searchRequested ();
     void pinsChanged ();
     void notice ( const QString& message );
     void requestSettings ();
@@ -78,14 +80,14 @@ private:
     SpotifyClient*        service;
     LyricsLookup          lookup;
     QStackedWidget*       stack;
-    QWidget *             welcome, *browser, *banner;
-    QLabel *              quickHeader, *welcomeHint;
+    QWidget *             welcome, *browser, *lyricHost, *topRule, *bottomRule;
+    QLabel*               homeTitle;
     QLabel *              recentHeader, *collectionHeader;
-    QLabel *              greeting, *heading, *status, *heroTitle, *heroArtist, *heroLabel;
+    QLabel *              heading, *status, *songTitle, *songArtist;
     QLabel*               collectionArt;
     QIcon                 collectionImage;
     QPushButton *         cover, *activate, *account, *next, *back;
-    QPushButton *         openApp, *browseRecent, *browseCollection, *reload;
+    QPushButton *         importLyrics, *findLyrics, *browseRecent, *browseCollection, *reload;
     QPushButton *         playAll, *reloadList, *addToQueue, *showAlbum, *showArtist, *openResult, *external;
     QWidget*              filters;
     QList<QPushButton*>   groups;
@@ -94,7 +96,9 @@ private:
     QComboBox*            scope;
     Sources*              sources;
     QListWidget*          results;
-    QVector<QToolButton*> cards;
+    QVector<QPushButton*> lyricTools;
+    bool                  embedded   = false;
+    qint64                artworkKey = -1;
     QVector<QToolButton*> recentCards, collectionCards;
     QList<SpotifyItem>    recentItems, collectionItems;
     Page                  active    = Page::Home;

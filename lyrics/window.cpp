@@ -136,6 +136,7 @@ Window::Window ( const QString& path )
         }
     );
     connect ( library, &Library::sidebarRequested, this, &Window::toggleSidebar );
+    connect ( library, &Library::searchRequested, this, &Window::searchLyrics );
     connect ( library, &Library::showSong, this, &Window::showSong );
     connect (
         library,
@@ -270,10 +271,7 @@ Window::Window ( const QString& path )
                     if ( width () < 965 || prefs.value ( "mode/immersive", false ).toBool () )
                         showSong ( prefs.value ( "mode/immersive", false ).toBool () );
                     else
-                    {
-                        showSidebar = prefs.value ( "mode/sidebar", true ).toBool ();
                         refresh ();
-                    }
                 }
             }
             else if ( view != View::Home || library->page () == Library::Page::Home )
@@ -523,9 +521,8 @@ void Window::setupControls ()
     auto* searchAction = globalSearch->addAction ( actionIcon ( "search" ), QLineEdit::LeadingPosition );
     connect ( searchAction, &QAction::triggered, this, &Window::focusSearch );
     globalSearch->setStyleSheet (
-        "QLineEdit { color:#fff; background:#242424; border:1px solid transparent; border-radius:21px; padding:2px "
-        "12px; } QLineEdit:hover { background:#2c2c2c; border-color:#515151; } QLineEdit:focus { border:2px solid "
-        "#f6f6f6; padding:1px 11px; }"
+        "QLineEdit { color:#fff; background:#222425; border:1px solid #303233; border-radius:7px; padding:2px "
+        "9px; } QLineEdit:hover { background:#282a2b; border-color:#525555; } QLineEdit:focus { border-color:#82bda9; }"
     );
     connect (
         globalSearch,
@@ -623,9 +620,7 @@ void Window::setupControls ()
         },
         16
     );
-    account->pill = true;
-    home->pill    = true;
-    recent        = tool (
+    recent = tool (
         "recent",
         "clock-3",
         QStringLiteral ( "最近播放" ),
@@ -641,7 +636,7 @@ void Window::setupControls ()
     );
     recent->setCheckable ( true );
     recent->leftAlign = true;
-    recent->setFont ( textFont ( 15, QFont::DemiBold ) );
+    recent->setFont ( textFont ( 14, QFont::Medium ) );
     savedAlbums = tool (
         "savedAlbums",
         "disc-3",
@@ -756,7 +751,7 @@ void Window::setupControls ()
             21
         );
         navigation[ i ]->leftAlign = true;
-        navigation[ i ]->setFont ( textFont ( 15, QFont::DemiBold ) );
+        navigation[ i ]->setFont ( recent->font () );
         navigation[ i ]->setCheckable ( true );
     }
     prev = tool (
@@ -962,7 +957,7 @@ void Window::setupControls ()
     customize = tool (
         "appearance",
         "settings",
-        {},
+        QStringLiteral ( "设置" ),
         QStringLiteral ( "设置\tCtrl+," ),
         [ this ]
         {
@@ -1151,7 +1146,9 @@ void Window::setupShortcuts ()
         QKeySequence ( "Ctrl+F" ),
         [ this ]
         {
-            if ( view != View::Home )
+            if ( view != View::Home
+                 || ( library->page () == Library::Page::Home && canvas->isVisible ()
+                      && !play.document ().lines.isEmpty () ) )
                 showFind ();
             else if ( !library->focusPlaylistSearch () )
                 focusSearch ();
@@ -1520,6 +1517,8 @@ void Window::showHome ()
     hideTools    = false;
     library->go ( Library::Page::Home );
     refresh ();
+    if ( canvas->isVisible () && library->isAncestorOf ( canvas ) )
+        canvas->setFocus ( Qt::OtherFocusReason );
 }
 void Window::showSong ( bool immersive )
 {

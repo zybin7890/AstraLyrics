@@ -250,6 +250,13 @@ void Window::showMenu ( QPoint at, int selected, bool context )
                 );
         }
         menu.addSeparator ();
+        auto* launch = menu.addAction (
+            actionIcon ( "external-link" ),
+            QStringLiteral ( "打开 Spotify 客户端" ),
+            service,
+            &SpotifyClient::launchSpotify
+        );
+        launch->setObjectName ( "openSpotify" );
         menu.addAction (
             actionIcon ( "headphones" ),
             QStringLiteral ( "跟随 Spotify" ),

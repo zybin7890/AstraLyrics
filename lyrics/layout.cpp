@@ -17,6 +17,7 @@ void Window::layoutUi ()
     const bool narrow       = w < 635;
     const bool immersive    = view == View::Apple;
     const bool dashboard    = view == View::Home;
+    const bool front        = dashboard && library->page () == Library::Page::Home;
     const bool wideArt      = w >= 790 && h >= 525;
     const bool slim         = h < 644;
     const bool full         = isFullScreen ();
@@ -35,7 +36,15 @@ void Window::layoutUi ()
     lyricsPanel = sidebarOpen ? QRect ( w - panelWidth - 8, head, panelWidth, h - bottom - head ) : QRect ();
     nowTool->setChecked ( sidebarOpen );
     globalSearch->setVisible ( dashboard && library->page () != Library::Page::Search && w >= 720 );
-    canvas->setDocked ( sidebarOpen );
+    auto* sheet = dashboard ? library->homeLyrics ( sidebarOpen ) : nullptr;
+    // Reuse the scrolling renderer, its accessibility state and its timing in all four views.
+    QWidget* host = sheet ? sheet : this;
+    if ( canvas->parentWidget () != host )
+    {
+        canvas->setParent ( host );
+        restoreScroll->setParent ( host );
+    }
+    canvas->setDocked ( sidebarOpen || sheet );
     frameBar = QRect ( 0, 0, w, head );
     sidebar  = QRect ( 0, 0, rail, h - bottom );
     footer   = QRect ( 0, h - bottom, w, bottom );
@@ -55,9 +64,11 @@ void Window::layoutUi ()
     totalRect   = {};
     recent->setShort ( rail < 100 );
     savedAlbums->setShort ( rail < 100 );
-    artRect    = {};
-    trackRect  = {};
-    artistRect = {};
+    customize->setShort ( !front || rail < 100 );
+    customize->leftAlign = front && rail > 100;
+    artRect              = {};
+    trackRect            = {};
+    artistRect           = {};
     QSet<Tool*> shown;
     auto        put = [ & ] ( Tool* control, int x, int y, int width = 36, int height = 36 )
     {
@@ -88,14 +99,15 @@ void Window::layoutUi ()
             {
                 if ( w >= 720 )
                 {
-                    const int left  = rail > 100 ? rail + 10 : 74;
+                    const int left  = rail > 100 ? rail + 20 : 74;
                     const int bound = w - ( full ? 178 : 316 );
                     if ( library->page () != Library::Page::Home )
                         put ( back, left, 10, 42, 42 );
                     const int homeX = library->page () == Library::Page::Home ? left : left + 46;
-                    put ( home, homeX, 10, 42, 42 );
-                    const int inputX = homeX + 51;
-                    globalSearch->setGeometry ( inputX, 10, qMin ( 485, bound - inputX ), 42 );
+                    if ( !rail )
+                        put ( home, homeX, 10, 42, 42 );
+                    const int inputX = homeX + ( rail ? 0 : 51 );
+                    globalSearch->setGeometry ( inputX, 13, qMin ( 433, bound - inputX ), 36 );
                 }
                 else if ( library->page () != Library::Page::Home )
                     put ( back, 58, 12, 36, 36 );
@@ -143,8 +155,11 @@ void Window::layoutUi ()
                 put ( pins[ i ], 16, links + i * 39, rail - 24, 38 );
         if ( h - bottom > first + 6 * rowH + 54 )
         {
-            put ( customize, 18, h - bottom - 47 );
-            if ( rail > 100 )
+            if ( front && rail > 100 )
+                put ( customize, left, h - bottom - 49, rail - left - 7, 38 );
+            else
+                put ( customize, 18, h - bottom - 47 );
+            if ( !front && rail > 100 )
             {
                 put ( import, 67, h - bottom - 47 );
                 put ( desktop, 116, h - bottom - 47 );
@@ -242,17 +257,24 @@ void Window::layoutUi ()
         const int navHeight = narrow && dashboard ? 94 : head;
         if ( dashboard )
         {
-            const int x   = rail + 8;
-            const int end = sidebarOpen ? lyricsPanel.left () - 8 : w - 8;
+            const int x   = rail + ( front ? 0 : 8 );
+            const int end = sidebarOpen ? lyricsPanel.left () - 8 : front ? w : w - 8;
             library->setGeometry ( x, navHeight, end - x, h - bottom - navHeight );
             library->show ();
+            if ( sheet )
+            {
+                // Keep a comfortable reading column on wide desktop displays.
+                const int inset = qMax ( 0, qMax ( ( sheet->width () - 490 ) / 4, ( sheet->width () - 780 ) / 2 ) );
+                canvas->setGeometry ( sheet->rect ().adjusted ( inset, 0, -inset, 0 ) );
+            }
             if ( sidebarOpen )
             {
                 const auto r = lyricsPanel;
                 put ( hidePanel, r.right () - 39, r.top () + 7, 33, 33 );
                 put ( expandPanel, r.right () - 73, r.top () + 7, 33, 33 );
                 put ( translate, r.right () - 107, r.top () + 7, 33, 33 );
-                canvas->setGeometry ( r.left () + 5, r.top () + 131, r.width () - 10, r.height () - 139 );
+                const int margin = front ? 55 : 131;
+                canvas->setGeometry ( r.left () + 5, r.top () + margin, r.width () - 10, r.height () - margin - 8 );
             }
         }
         else
@@ -327,7 +349,7 @@ void Window::layoutUi ()
         }
     }
     seek->show ();
-    canvas->setVisible ( !dashboard || sidebarOpen );
+    canvas->setVisible ( !dashboard || sidebarOpen || sheet );
     library->setVisible ( dashboard );
     for ( auto* b : controls )
         b->setVisible ( shown.contains ( b ) && b->inkOpacity > 0. );
@@ -337,7 +359,7 @@ void Window::layoutUi ()
     {
         const auto lyricRect = canvas->geometry ();
         restoreScroll->setGeometry ( lyricRect.center ().x () - 75, lyricRect.bottom () - 41, 150, 38 );
-        restoreScroll->setVisible ( ( !dashboard || sidebarOpen ) && canvas->browsing () && play.document ().timed );
+        restoreScroll->setVisible ( canvas->isVisible () && canvas->browsing () && play.document ().timed );
     }
     if ( toast && toast->isVisible () )
         toast->move ( ( w - toast->width () ) / 2, toast->y () );
@@ -371,7 +393,8 @@ void Window::paintEvent ( QPaintEvent* event )
     }
     else
     {
-        p.fillRect ( rect (), QColor ( "#050505" ) );
+        const bool front = dashboard && library->page () == Library::Page::Home;
+        p.fillRect ( rect (), QColor ( front ? "#101112" : "#050505" ) );
         if ( !dashboard )
             sky.paint (
                 p,
@@ -384,7 +407,10 @@ void Window::paintEvent ( QPaintEvent* event )
             p.setPen ( Qt::NoPen );
             p.setBrush ( QColor ( "#121212" ) );
             const int start = frameBar.height ();
-            p.drawRoundedRect ( QRect ( 8, start, sidebar.width () - 8, sidebar.height () - start ), 10, 10 );
+            if ( front )
+                p.fillRect ( QRect ( sidebar.width () - 1, start, 1, sidebar.height () - start ), white ( .055 ) );
+            else
+                p.drawRoundedRect ( QRect ( 8, start, sidebar.width () - 8, sidebar.height () - start ), 10, 10 );
             if ( sidebar.width () > 120 )
             {
                 p.setFont ( textFont ( 15, QFont::DemiBold ) );
@@ -392,9 +418,9 @@ void Window::paintEvent ( QPaintEvent* event )
                 p.drawText (
                     QRect ( 61, start + 8, 148, 39 ),
                     Qt::AlignLeft | Qt::AlignVCenter,
-                    QStringLiteral ( "你的音乐库" )
+                    QStringLiteral ( "音乐库" )
                 );
-                if ( sidebar.height () > start + 414 )
+                if ( ( !pins.isEmpty () || service->connected () ) && sidebar.height () > start + 414 )
                 {
                     p.fillRect ( QRect ( 26, start + 332, sidebar.width () - 46, 1 ), white ( .12 ) );
                     p.setFont ( textFont ( 13, QFont::DemiBold ) );
@@ -437,24 +463,27 @@ void Window::paintEvent ( QPaintEvent* event )
             p.drawText (
                 QRect ( r.left () + 18, r.top (), r.width () - 128, 48 ),
                 Qt::AlignVCenter,
-                waiting ? QStringLiteral ( "同步歌词" ) : QStringLiteral ( "正在播放" )
+                front || waiting ? QStringLiteral ( "同步歌词" ) : QStringLiteral ( "正在播放" )
             );
-            drawCover ( p, QRect ( r.left () + 18, r.top () + 56, 59, 59 ), album, 6, false );
-            const auto textBox = QRect ( r.left () + 90, r.top () + 58, r.width () - 104, 26 );
-            p.setFont ( textFont ( 16, QFont::Bold ) );
-            p.drawText (
-                textBox,
-                Qt::AlignVCenter,
-                p.fontMetrics ().elidedText ( play.title (), Qt::ElideRight, textBox.width () )
-            );
-            p.setFont ( textFont ( 13 ) );
-            p.setPen ( white ( .68 ) );
-            p.drawText (
-                textBox.translated ( 0, 25 ),
-                Qt::AlignVCenter,
-                p.fontMetrics ().elidedText ( play.artist (), Qt::ElideRight, textBox.width () )
-            );
-            p.fillRect ( QRect ( r.left () + 18, r.top () + 130, r.width () - 36, 1 ), white ( .11 ) );
+            if ( !front )
+            {
+                drawCover ( p, QRect ( r.left () + 18, r.top () + 56, 59, 59 ), album, 6, false );
+                const auto textBox = QRect ( r.left () + 90, r.top () + 58, r.width () - 104, 26 );
+                p.setFont ( textFont ( 16, QFont::Bold ) );
+                p.drawText (
+                    textBox,
+                    Qt::AlignVCenter,
+                    p.fontMetrics ().elidedText ( play.title (), Qt::ElideRight, textBox.width () )
+                );
+                p.setFont ( textFont ( 13 ) );
+                p.setPen ( white ( .68 ) );
+                p.drawText (
+                    textBox.translated ( 0, 25 ),
+                    Qt::AlignVCenter,
+                    p.fontMetrics ().elidedText ( play.artist (), Qt::ElideRight, textBox.width () )
+                );
+            }
+            p.fillRect ( QRect ( r.left () + 18, r.top () + ( front ? 54 : 130 ), r.width () - 36, 1 ), white ( .11 ) );
         }
         if ( !dashboard && width () > 770 )
         {
@@ -467,7 +496,9 @@ void Window::paintEvent ( QPaintEvent* event )
                 p.fontMetrics ().elidedText ( status, Qt::ElideMiddle, 180 )
             );
         }
-        p.fillRect ( footer, QColor ( "#050505" ) );
+        p.fillRect ( footer, QColor ( front ? "#101112" : "#050505" ) );
+        if ( front )
+            p.fillRect ( QRect ( 0, footer.top (), width (), 1 ), white ( .065 ) );
     }
     if ( !artRect.isEmpty () )
     {
@@ -494,6 +525,14 @@ void Window::paintEvent ( QPaintEvent* event )
                 }
                 p.drawImage ( origin, coverLayer );
             }
+            else if ( dashboard && play.identity ().isEmpty () )
+            {
+                p.setPen ( Qt::NoPen );
+                p.setBrush ( white ( .07 ) );
+                p.drawRoundedRect ( artRect, 5, 5 );
+                const int pad = artRect.width () / 4;
+                drawGlyph ( p, "music", artRect.adjusted ( pad, pad, -pad, -pad ), white ( .56 ) );
+            }
             else
                 drawCover ( p, artRect, album, radius, artRect.width () > 90 );
         }
@@ -519,7 +558,7 @@ void Window::paintEvent ( QPaintEvent* event )
         QString artist = play.artist ();
         if ( play.mode () != Playback::Mode::Follow )
             artist += ( artist.isEmpty () ? "" : "   ·   " ) + play.sourceText ();
-        if ( play.mode () == Playback::Mode::Sample && !immersive
+        if ( play.mode () != Playback::Mode::Follow && !immersive
              && QFontMetrics ( textFont ( 12, QFont::Medium ) ).horizontalAdvance ( artist ) > artistRect.width () )
             artist = play.sourceText ();
         draw ( artistRect, artist, large ? ( height () < 644 ? 15 : 17 ) : immersive ? 14 : 12, QFont::Medium, .69 );

@@ -7,7 +7,6 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
-#include <QDateTime>
 #include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -358,48 +357,6 @@ public:
     }
 };
 
-class AlbumPanel final : public QWidget
-{
-public:
-    explicit AlbumPanel ( QWidget* parent )
-        : QWidget ( parent )
-    {
-    }
-    QImage texture;
-    bool   bright = false;
-    void   paintEvent ( QPaintEvent* ) override
-    {
-        QPainter p ( this );
-        p.setRenderHints ( QPainter::Antialiasing | QPainter::SmoothPixmapTransform );
-        const auto   frame = QRectF ( rect () ).adjusted ( 1, 1, -1, -1 );
-        QPainterPath path;
-        path.addRoundedRect ( frame, 18, 18 );
-        p.setClipPath ( path );
-        const auto base = bright ? QColor ( "#eff7f5" ) : QColor ( "#152624" );
-        p.fillRect ( rect (), base );
-        if ( !texture.isNull () )
-        {
-            const double side = qMax ( height () * 1.36, width () * .71 );
-            p.setOpacity ( bright ? .64 : .84 );
-            p.drawImage ( QRectF ( width () - side, ( height () - side ) * .59, side, side ), texture );
-            p.setOpacity ( 1 );
-            QLinearGradient gradient ( 0, 0, width (), 0 );
-            gradient.setColorAt ( .29, base );
-            gradient.setColorAt ( .55, alpha ( base, .94 ) );
-            gradient.setColorAt ( .80, alpha ( base, .54 ) );
-            gradient.setColorAt ( 1, alpha ( base, .07 ) );
-            p.fillRect ( rect (), gradient );
-        }
-        QLinearGradient sheen ( 0, 0, width (), height () );
-        sheen.setColorAt ( 0, white ( bright ? .62 : .07 ) );
-        sheen.setColorAt ( .72, white ( 0 ) );
-        p.fillRect ( rect (), sheen );
-        p.setPen ( QPen ( white ( .1 ), 1 ) );
-        p.setClipping ( false );
-        p.drawPath ( path );
-    }
-};
-
 class ResultList final : public QListWidget
 {
 public:
@@ -585,44 +542,54 @@ public:
     }
 };
 
-class ActionTile final : public QToolButton
+// Flat commands keep the same icon and keyboard target when the caption no longer fits.
+class HomeCommand final : public QPushButton
 {
 public:
-    explicit ActionTile ( QWidget* parent )
-        : QToolButton ( parent )
+    HomeCommand ( QWidget* parent, Style& style, const QString& caption, const QString& icon )
+        : QPushButton ( caption, parent )
+        , look ( style )
+        , symbol ( icon )
     {
+        setToolTip ( caption );
+        setAccessibleName ( caption );
+        setCursor ( Qt::PointingHandCursor );
+        setFont ( textFont ( 14, QFont::Medium ) );
+        setAutoDefault ( false );
     }
-    bool bright = false;
-    void paintEvent ( QPaintEvent* ) override
+    Style&  look;
+    QString symbol;
+    bool    emphasis = false;
+    void    paintEvent ( QPaintEvent* ) override
     {
         QPainter p ( this );
         p.setRenderHints ( QPainter::Antialiasing | QPainter::SmoothPixmapTransform | QPainter::TextAntialiasing );
-        const auto area = QRectF ( rect () ).adjusted ( .7, .7, -.7, -.7 );
-        const auto ink  = bright ? QColor ( "#172521" ) : QColor ( Qt::white );
-        p.setPen ( QPen (
-            alpha ( ink, hasFocus () && window ()->testAttribute ( Qt::WA_KeyboardFocusChange ) ? .62 : .055 ),
-            1
+        const bool focus = hasFocus () && window ()->testAttribute ( Qt::WA_KeyboardFocusChange );
+        const bool hover = underMouse () || focus;
+        const auto ink   = look.light ? QColor ( "#15211e" ) : QColor ( "#f4f6f5" );
+        const auto fg =
+            emphasis ? ( look.light ? QColor ( "#f7faf9" ) : QColor ( "#191e1c" ) ) : alpha ( ink, hover ? 1 : .8 );
+        const auto box = QRectF ( rect () ).adjusted ( 1, 1, -1, -1 );
+        p.setPen ( focus ? QPen ( look.light ? QColor ( "#187150" ) : QColor ( "#77d1ad" ), 2 ) : Qt::NoPen );
+        p.setBrush ( alpha (
+            ink,
+            emphasis    ? ( isDown () ? .7
+                              : hover ? 1.
+                                      : .91 )
+            : isDown () ? .16
+            : hover     ? .08
+                        : 0
         ) );
-        p.setBrush ( alpha ( ink, isDown () ? .19 : underMouse () ? .145 : .072 ) );
-        p.drawRoundedRect ( area, 11, 11 );
-        const int side = qMin ( 42, height () - 16 );
-        icon ().paint ( &p, QRect ( 12, ( height () - side ) / 2, side, side ) );
-        p.setPen ( ink );
-        p.setFont ( font () );
-        const bool chevron = width () > 226;
-        QRect      caption ( side + 24, 0, width () - side - ( chevron ? 58 : 35 ), height () );
-        p.drawText (
-            caption,
-            Qt::AlignVCenter | Qt::AlignLeft,
-            p.fontMetrics ().elidedText ( text ().trimmed (), Qt::ElideRight, caption.width () )
-        );
-        if ( chevron )
-            drawGlyph (
-                p,
-                "chevron-right",
-                QRectF ( width () - 28, height () / 2. - 8, 16, 16 ),
-                alpha ( ink, underMouse () ? .8 : .36 )
-            );
+        p.drawRoundedRect ( box, 6, 6 );
+        const int  labelWidth = fontMetrics ().horizontalAdvance ( text () );
+        const bool caption    = width () >= labelWidth + 38;
+        const int  x          = ( width () - 18 - ( caption ? labelWidth + 8 : 0 ) ) / 2;
+        drawGlyph ( p, symbol, QRectF ( x, height () / 2. - 9, 18, 18 ), fg );
+        if ( caption )
+        {
+            p.setPen ( fg );
+            p.drawText ( QRect ( x + 26, 0, labelWidth + 3, height () ), Qt::AlignLeft | Qt::AlignVCenter, text () );
+        }
     }
 };
 
@@ -674,14 +641,18 @@ Library::Library ( Playback& player, QSettings& settings, Style& s, QWidget* par
     welcome->setAutoFillBackground ( false );
     stack->addWidget ( scroller );
     stack->addWidget ( browser = new QWidget );
-    banner      = new AlbumPanel ( welcome );
-    greeting    = label ( welcome, 30, QFont::Bold );
-    welcomeHint = label ( welcome, 14 );
-    quickHeader = label ( welcome, 19, QFont::Bold );
-    quickHeader->setText ( QStringLiteral ( "歌词工具" ) );
-    recentHeader = label ( welcome, 21, QFont::Bold );
+    lyricHost = new QWidget ( welcome );
+    lyricHost->setObjectName ( "homeLyrics" );
+    topRule    = new QWidget ( welcome );
+    bottomRule = new QWidget ( welcome );
+    homeTitle  = label ( welcome, 19, QFont::DemiBold );
+    homeTitle->setText ( QStringLiteral ( "同步歌词" ) );
+    songTitle = label ( welcome, 23, QFont::DemiBold );
+    songTitle->setObjectName ( "homeTitle" );
+    songArtist   = label ( welcome, 14 );
+    recentHeader = label ( welcome, 17, QFont::DemiBold );
     recentHeader->setText ( QStringLiteral ( "最近播放" ) );
-    collectionHeader = label ( welcome, 21, QFont::Bold );
+    collectionHeader = label ( welcome, 17, QFont::DemiBold );
     collectionHeader->setText ( QStringLiteral ( "你的歌单" ) );
     auto link = [ this ] ( const QString& id, const QString& text, auto action )
     {
@@ -722,40 +693,34 @@ Library::Library ( Playback& player, QSettings& settings, Style& s, QWidget* par
     reload->setIcon ( actionIcon ( "refresh-cw" ) );
     reload->setToolTip ( QStringLiteral ( "刷新最近播放与歌单" ) );
     reload->setAccessibleName ( reload->toolTip () );
-    openApp = link (
-        "openSpotify",
-        QStringLiteral ( " 打开 Spotify" ),
-        [ this ]
-        {
-            service->launchSpotify ();
-        }
-    );
-    openApp->setIcon ( actionIcon ( "external-link" ) );
-    heroLabel  = label ( welcome, 14, QFont::DemiBold );
-    heroTitle  = label ( welcome, 31, QFont::Bold );
-    heroArtist = label ( welcome, 15, QFont::Medium );
-    cover      = new QPushButton ( welcome );
+
+    auto command = [ this ] ( const QString& name, const QString& title, const QString& icon, auto slot )
+    {
+        auto* button = new HomeCommand ( welcome, look, title, icon );
+        button->setObjectName ( name );
+        connect ( button, &QPushButton::clicked, this, slot );
+        return button;
+    };
+    cover = new QPushButton ( welcome );
     cover->setObjectName ( "homeCover" );
     cover->setCursor ( Qt::PointingHandCursor );
     cover->setFocusPolicy ( Qt::ClickFocus );
     cover->setFlat ( true );
-    cover->setStyleSheet ( "QPushButton { border: none; background: transparent; padding: 0; }" );
-    activate = new QPushButton ( welcome );
-    activate->setObjectName ( "homeAction" );
-    activate->setStyleSheet (
-        "QPushButton { color:#0d1e13; font-weight:700; background:#29df74; outline:0; border:2px solid transparent; "
-        "border-radius:21px; padding:0 14px; } QPushButton:hover { background:#45ed88; } QPushButton:focus { "
-        "border-color:white; }"
+    cover->setStyleSheet ( "QPushButton { border:none; background:transparent; padding:0; }" );
+    importLyrics = command (
+        "homeOpen",
+        QStringLiteral ( "导入歌词" ),
+        "folder-open",
+        [ this ]
+        {
+            emit importRequested ();
+        }
     );
-    activate->setCursor ( Qt::PointingHandCursor );
-    account = new QPushButton ( welcome );
-    account->setObjectName ( "homeAccount" );
-    account->setCursor ( Qt::PointingHandCursor );
-    connect ( cover, &QPushButton::clicked, activate, &QPushButton::click );
-    connect (
-        activate,
-        &QPushButton::clicked,
-        this,
+    importLyrics->setToolTip ( QStringLiteral ( "导入歌词文件    Ctrl+O" ) );
+    activate = command (
+        "homeAction",
+        {},
+        "play",
         [ this ]
         {
             if ( play.mode () == Playback::Mode::Follow && !play.track ().available )
@@ -764,10 +729,21 @@ Library::Library ( Playback& player, QSettings& settings, Style& s, QWidget* par
                 emit showSong ( false );
         }
     );
-    connect (
-        account,
-        &QPushButton::clicked,
-        this,
+    connect ( cover, &QPushButton::clicked, activate, &QPushButton::click );
+    findLyrics = command (
+        "homeSearch",
+        QStringLiteral ( "搜索歌词" ),
+        "search",
+        [ this ]
+        {
+            emit searchRequested ();
+        }
+    );
+    findLyrics->setToolTip ( QStringLiteral ( "搜索歌词    Ctrl+L" ) );
+    account = command (
+        "homeAccount",
+        {},
+        "sliders-horizontal",
         [ this ]
         {
             if ( play.mode () != Playback::Mode::Follow )
@@ -778,60 +754,10 @@ Library::Library ( Playback& player, QSettings& settings, Style& s, QWidget* par
                 emit requestSettings ();
         }
     );
-
-    auto shortcut = [ this ] ( QString name, QString caption, QString icon, QString color, auto slot )
-    {
-        auto* b = new ActionTile ( welcome );
-        b->setObjectName ( name );
-        b->setToolButtonStyle ( Qt::ToolButtonTextBesideIcon );
-        b->setText ( "   " + caption );
-        b->setAccessibleName ( caption );
-        b->setToolTip ( caption );
-        b->setFont ( textFont ( 15, QFont::DemiBold ) );
-        b->setCursor ( Qt::PointingHandCursor );
-        b->setIconSize ( QSize ( 54, 54 ) );
-        QPixmap tile ( 108, 108 );
-        tile.fill ( Qt::transparent );
-        QPainter        p ( &tile );
-        QLinearGradient gradient ( 0, 0, 108, 108 );
-        gradient.setColorAt ( 0, QColor ( color ) );
-        gradient.setColorAt ( 1, QColor ( color ).darker ( 160 ) );
-        p.setRenderHint ( QPainter::Antialiasing );
-        p.setBrush ( gradient );
-        p.setPen ( Qt::NoPen );
-        p.drawRoundedRect ( tile.rect (), 24, 24 );
-        drawGlyph ( p, icon, QRectF ( 26, 26, 56, 56 ), Qt::white );
-        p.end ();
-        tile.setDevicePixelRatio ( 2 );
-        b->setIcon ( QIcon ( tile ) );
-        connect ( b, &QToolButton::clicked, this, slot );
-        cards << b;
-    };
-    shortcut (
-        "homeOpen",
-        QStringLiteral ( "导入歌词" ),
-        "folder-open",
-        "#128a6a",
-        [ this ]
-        {
-            emit importRequested ();
-        }
-    );
-    shortcut (
-        "homeSearch",
-        QStringLiteral ( "歌词搜索" ),
-        "search",
-        "#7c4cbe",
-        [ this ]
-        {
-            go ( Page::Search, {}, true );
-        }
-    );
-    shortcut (
+    lyricTools << command (
         "homeApple",
-        QStringLiteral ( "Apple Music 歌词" ),
+        QStringLiteral ( "沉浸歌词" ),
         "audio-lines",
-        "#d8395a",
         [ this ]
         {
             if ( play.mode () == Playback::Mode::Follow && !play.track ().available )
@@ -840,36 +766,24 @@ Library::Library ( Playback& player, QSettings& settings, Style& s, QWidget* par
                 emit showSong ( true );
         }
     );
-    shortcut (
-        "homeDesktop",
+    lyricTools.first ()->setToolTip ( QStringLiteral ( "Apple Music 风格沉浸歌词    Ctrl+2" ) );
+    const QStringList names{ "homeDesktop", "homeIsland", "homeDock" };
+    const QStringList captions{
         QStringLiteral ( "桌面歌词" ),
-        "monitor",
-        "#2677a4",
-        [ this ]
-        {
-            emit floatingRequested ( 0 );
-        }
-    );
-    shortcut (
-        "homeIsland",
         QStringLiteral ( "灵动词岛" ),
-        "rectangle-horizontal",
-        "#395fd8",
-        [ this ]
-        {
-            emit floatingRequested ( 1 );
-        }
-    );
-    shortcut (
-        "homeDock",
-        QStringLiteral ( "任务栏歌词" ),
-        "baseline",
-        "#d07b33",
-        [ this ]
-        {
-            emit floatingRequested ( 2 );
-        }
-    );
+        QStringLiteral ( "任务栏歌词" )
+    };
+    const QStringList icons{ "monitor", "rectangle-horizontal", "baseline" };
+    for ( int i = 0; i < 3; ++i )
+        lyricTools << command (
+            names[ i ],
+            captions[ i ],
+            icons[ i ],
+            [ this, i ]
+            {
+                emit floatingRequested ( i );
+            }
+        );
 
     auto* v = new QVBoxLayout ( browser );
     v->setContentsMargins ( 30, 15, 30, 18 );
@@ -1460,7 +1374,12 @@ Library::Library ( Playback& player, QSettings& settings, Style& s, QWidget* par
 
 void Library::paintEvent ( QPaintEvent* )
 {
-    QPainter        p ( this );
+    QPainter p ( this );
+    if ( active == Page::Home )
+    {
+        p.fillRect ( rect (), QColor ( look.light ? "#f8faf9" : "#171819" ) );
+        return;
+    }
     QLinearGradient sky ( 0, 0, 0, qMax ( 270, qRound ( height () * .84 ) ) );
     if ( look.light )
     {
@@ -1621,29 +1540,101 @@ void Library::adjustBrowser ()
     updateHeader ();
 }
 
+QWidget* Library::homeLyrics ( bool sidebar )
+{
+    // There is only one scrolling canvas. A visible sidebar takes precedence over the home sheet.
+    const bool show = !sidebar && active == Page::Home && !play.document ().lines.isEmpty ();
+    if ( embedded != show )
+    {
+        embedded = show;
+        layoutHome ();
+    }
+    return embedded ? lyricHost : nullptr;
+}
+
 void Library::layoutHome ()
 {
-    const bool compact   = width () < 642;
-    const int  margin    = compact ? 16 : 32;
-    const int  usable    = qMax ( 310, width () - 2 * margin - 10 );
-    const int  pad       = compact ? 16 : 24;
-    const int  side      = compact ? qBound ( 90, usable / 3, 134 ) : qBound ( 156, usable / 4, 210 );
-    const int  top       = compact ? 13 : 18;
-    const int  greetingW = compact ? 132 : 190;
-    greeting->setGeometry ( margin, top, greetingW, 44 );
-    greeting->setFont ( textFont ( compact ? 23 : 29, QFont::Bold ) );
-    const bool linked  = service->connected ();
+    const bool compact = width () < 620;
+    const bool low     = height () < 380;
+    const bool empty   = play.mode () == Playback::Mode::Follow && !play.track ().available;
+    const bool shelves = !recentCards.isEmpty () || !collectionCards.isEmpty ();
+    const int  margin  = compact ? 14 : 27;
+    const int  usable  = qMax ( 300, width () - 2 * margin - ( shelves ? 10 : 0 ) );
     const int  right   = margin + usable;
-    const int  launchX = right - ( linked ? 164 : 124 );
-    openApp->setGeometry ( launchX, top + 4, 124, 36 );
-    reload->setGeometry ( right - 37, top + 4, 36, 36 );
+    const int  headerH = embedded ? ( compact ? 62 : 76 ) : low ? 46 : 62;
+    const int  toolsH  = low ? 46 : compact ? 53 : 62;
+    const int  bodyH   = embedded ? qMax ( 150, height () - headerH - toolsH )
+                       : shelves  ? ( low ? 160 : 228 )
+                                  : qMax ( 160, height () - headerH - toolsH );
+    const int  toolsY  = headerH + bodyH;
+    homeTitle->setVisible ( !embedded );
+    homeTitle->setGeometry ( margin, 0, 112, headerH );
+    topRule->setGeometry ( margin, headerH - 1, usable, 1 );
+    bottomRule->setGeometry ( margin, toolsY, usable, 1 );
     reload->setVisible ( linked );
-    const int hintW = launchX - greetingW - margin - 11;
-    welcomeHint->setGeometry ( margin + greetingW, top + 4, qMax ( 0, hintW ), 36 );
-    welcomeHint->setVisible ( hintW > 177 );
-    welcomeHint->setAlignment ( Qt::AlignRight | Qt::AlignVCenter );
-    welcomeHint->setText ( welcomeHint->fontMetrics ().elidedText ( welcomeHint->toolTip (), Qt::ElideRight, hintW ) );
-    int  rowY  = top + ( compact ? 54 : 61 );
+    int  edge      = right;
+    auto rightTool = [ & ] ( QPushButton* button, bool label )
+    {
+        const int span = label ? button->fontMetrics ().horizontalAdvance ( button->text () ) + 48 : 37;
+        edge -= span;
+        button->setGeometry ( edge, ( headerH - 38 ) / 2, span, 38 );
+        edge -= 3;
+    };
+    if ( linked )
+        rightTool ( reload, false );
+    const bool full = embedded ? usable >= 802 : usable >= ( linked ? 380 : 337 );
+    rightTool ( account, full );
+    rightTool ( findLyrics, full );
+    auto* open     = static_cast<HomeCommand*> ( importLyrics );
+    open->emphasis = !embedded;
+    cover->setVisible ( !embedded );
+    lyricHost->setVisible ( embedded );
+    if ( embedded )
+    {
+        rightTool ( importLyrics, full );
+        rightTool ( activate, full );
+        const int x     = margin;
+        const int textW = qMax ( 48, edge - x - 7 );
+        songTitle->setAlignment ( Qt::AlignVCenter | Qt::AlignLeft );
+        songArtist->setAlignment ( Qt::AlignVCenter | Qt::AlignLeft );
+        songTitle->setFont ( textFont ( compact ? 15 : 17, QFont::DemiBold ) );
+        songArtist->setFont ( textFont ( 12 ) );
+        songTitle->setGeometry ( x, headerH / 2 - 23, textW, 23 );
+        songArtist->setGeometry ( x, headerH / 2 + 1, textW, 20 );
+        lyricHost->setGeometry ( 0, headerH, width (), bodyH );
+    }
+    else
+    {
+        const bool small  = bodyH < 240;
+        const int  size   = empty ? ( small ? 36 : 54 ) : ( small ? 49 : qBound ( 72, bodyH / 3, 146 ) );
+        const int  titleH = small ? 29 : 38, gap = small ? 5 : 15, buttonsH = small ? 35 : 40;
+        const int  blockH = size + gap + titleH + 24 + gap + buttonsH;
+        int        y      = headerH + ( bodyH - blockH ) / 2;
+        cover->setGeometry ( margin + ( usable - size ) / 2, y, size, size );
+        y += size + gap;
+        songTitle->setAlignment ( Qt::AlignCenter );
+        songArtist->setAlignment ( Qt::AlignCenter );
+        songTitle->setFont ( textFont ( small ? 19 : 23, QFont::DemiBold ) );
+        songArtist->setFont ( textFont ( compact ? 13 : 14 ) );
+        songTitle->setGeometry ( margin, y, usable, titleH );
+        songArtist->setGeometry ( margin, y + titleH, usable, 24 );
+        y += titleH + 24 + gap;
+        const int leftW = 117, rightW = empty ? 139 : 117;
+        const int x = margin + ( usable - leftW - rightW - 10 ) / 2;
+        importLyrics->setGeometry ( x, y, leftW, buttonsH );
+        activate->setGeometry ( x + leftW + 10, y, rightW, buttonsH );
+    }
+    cover->setIconSize ( cover->size () );
+    for ( auto* label : { songTitle, songArtist } )
+        label->setText ( label->fontMetrics ().elidedText ( label->toolTip (), Qt::ElideRight, label->width () ) );
+    const int span = qMin ( 146, usable / int ( lyricTools.size () ) );
+    int       x    = margin + ( usable - span * lyricTools.size () ) / 2;
+    for ( auto* command : lyricTools )
+    {
+        command->setGeometry ( x, toolsY + ( toolsH - 38 ) / 2, span, 38 );
+        x += span;
+    }
+    int  rowY  = toolsY + toolsH;
     auto shelf = [ & ] ( QLabel* title, QPushButton* browse, const auto& items, bool recent )
     {
         const bool populated = !items.isEmpty ();
@@ -1676,48 +1667,7 @@ void Library::layoutHome ()
     };
     shelf ( recentHeader, browseRecent, recentCards, true );
     shelf ( collectionHeader, browseCollection, collectionCards, false );
-    const int artY   = rowY + pad;
-    const int panelH = side + 2 * pad + ( compact ? 57 : 0 );
-    banner->setGeometry ( margin, rowY, usable, panelH );
-    cover->setGeometry ( margin + pad, artY, side, side );
-    cover->setIconSize ( QSize ( side, side ) );
-    const int textX = margin + pad + side + ( compact ? 16 : 25 );
-    const int textW = qMax ( 80, usable - textX + margin - pad );
-    int       y     = artY + ( side - ( compact ? 84 : 160 ) ) / 2;
-    heroLabel->setGeometry ( textX, y, textW, 22 );
-    y += compact ? 24 : 28;
-    heroTitle->setFont ( textFont ( compact ? 22 : 32, QFont::Bold ) );
-    heroTitle->setGeometry ( textX, y, textW, compact ? 34 : 47 );
-    y += compact ? 34 : 48;
-    heroArtist->setGeometry ( textX, y, textW, 23 );
-    for ( auto* l : { heroTitle, heroArtist, heroLabel } )
-        l->setText ( l->fontMetrics ().elidedText ( l->toolTip (), Qt::ElideRight, textW ) );
-    y                 = compact ? artY + side + 15 : y + 42;
-    const int buttonX = compact ? margin + pad : textX;
-    const int primary = qMin (
-        qMin ( 172, ( usable - 2 * pad - 12 ) / 2 ),
-        activate->fontMetrics ().horizontalAdvance ( activate->text () ) + 51
-    );
-    activate->setGeometry ( buttonX, y, primary, 42 );
-    account->setGeometry (
-        buttonX + primary + 12,
-        y,
-        qMin ( 141, account->fontMetrics ().horizontalAdvance ( account->text () ) + 44 ),
-        42
-    );
-    const int quickY = rowY + panelH + ( compact ? 13 : 21 );
-    quickHeader->setGeometry ( margin, quickY, usable, 34 );
-    const int cardsY  = quickY + 46;
-    const int n       = usable > 728 ? 3 : usable > 424 ? 2 : 1;
-    const int spacing = 12;
-    const int unit    = ( usable - ( n - 1 ) * spacing ) / n;
-    for ( int i = 0; i < cards.size (); ++i )
-    {
-        auto* b = cards[ i ];
-        b->setGeometry ( margin + ( i % n ) * ( unit + spacing ), cardsY + ( i / n ) * 82, unit, 68 );
-        b->setFont ( textFont ( unit < 220 ? 13 : 15, QFont::DemiBold ) );
-    }
-    welcome->setMinimumHeight ( cardsY + ( ( cards.size () + n - 1 ) / n ) * 82 + 7 );
+    welcome->setMinimumHeight ( rowY );
 }
 
 void Library::refresh ()
@@ -1731,68 +1681,74 @@ void Library::refresh ()
         if ( active == Page::Search && scope->currentIndex () == LyricSearch )
             refreshSearch ();
     }
-    const bool empty = play.mode () == Playback::Mode::Follow && !play.track ().available;
-    const int  hour  = QTime::currentTime ().hour ();
-    greeting->setText (
-        hour < 5    ? QStringLiteral ( "夜深了" )
-        : hour < 11 ? QStringLiteral ( "早上好" )
-        : hour < 14 ? QStringLiteral ( "中午好" )
-        : hour < 18 ? QStringLiteral ( "下午好" )
-                    : QStringLiteral ( "晚上好" )
+    const bool empty  = play.mode () == Playback::Mode::Follow && !play.track ().available;
+    const bool remote = play.mode () == Playback::Mode::Follow;
+    const auto detail = play.artist ().isEmpty () ? play.sourceText () : play.artist () + "  ·  " + play.sourceText ();
+    homeTitle->setText (
+        empty                               ? QStringLiteral ( "同步歌词" )
+        : play.document ().lines.isEmpty () ? QStringLiteral ( "暂无歌词" )
+                                            : QStringLiteral ( "当前曲目" )
     );
-    heroLabel->setToolTip ( empty ? QStringLiteral ( "逐字歌词 · 双语" ) : play.sourceText () );
-    heroTitle->setToolTip ( empty ? QStringLiteral ( "潮汐来信" ) : play.title () );
-    heroArtist->setToolTip ( empty ? QStringLiteral ( "Astra Studio" ) : play.artist () );
-    activate->setText ( empty ? QStringLiteral ( "播放静音示例" ) : QStringLiteral ( "显示歌词" ) );
-    account->setText (
-        play.mode () != Playback::Mode::Follow ? QStringLiteral ( "跟随 Spotify" )
-        : play.track ().available              ? QStringLiteral ( "同步歌词栏" )
-                                               : QStringLiteral ( "歌词匹配设置" )
+    songTitle->setToolTip ( empty ? QStringLiteral ( "等待播放" ) : play.title () );
+    songArtist->setToolTip ( empty ? QStringLiteral ( "在本机播放 Spotify，或拖入歌词文件" ) : detail );
+    auto action = [] ( QPushButton* button, const QString& text, const QString& glyph )
+    {
+        static_cast<HomeCommand*> ( button )->symbol = glyph;
+        button->setText ( text );
+        button->setAccessibleName ( text );
+        button->setToolTip ( text );
+    };
+    action (
+        activate,
+        empty ? QStringLiteral ( "播放静音示例" ) : QStringLiteral ( "整页歌词" ),
+        empty ? "play" : "captions"
     );
-    openApp->setStyleSheet (
-        look.light
-            ? "QPushButton { outline:0; border:1px solid #1d5544; border-radius:18px; background:#244c42; color:#fff; "
-              "padding:0; } QPushButton:hover { background:#2b6556; } QPushButton:focus { border:2px solid #0c1712; }"
-            : "QPushButton { outline:0; border:1px solid rgba(255,255,255,90); border-radius:18px; "
-              "background:rgba(0,0,0,40); padding:0; font-weight:600; } QPushButton:hover { "
-              "background:rgba(255,255,255,30); border-color:#fff; } QPushButton:focus { border:2px solid white; }"
+    action (
+        account,
+        !remote ? QStringLiteral ( "恢复同步" )
+        : empty ? QStringLiteral ( "匹配设置" )
+                : QStringLiteral ( "同步歌词栏" ),
+        !remote ? "headphones"
+        : empty ? "sliders-horizontal"
+                : "picture-in-picture-2"
     );
-    account->setStyleSheet (
-        look.light ? "QPushButton { outline:0; color:#1a3029; background:rgba(255,255,255,130); border:1px solid "
-                     "rgba(0,0,0,70); border-radius:21px; padding:0; } QPushButton:hover { background:white; } "
-                     "QPushButton:focus { border:2px solid #0c1712; }"
-                   : "QPushButton { outline:0; background:rgba(0,0,0,42); color:#f7f9f8; border:1px solid "
-                     "rgba(255,255,255,108); border-radius:21px; padding:0; } QPushButton:hover { "
-                     "background:rgba(255,255,255,37); } QPushButton:focus { border:2px solid white; }"
-    );
-    welcomeHint->setToolTip (
-        empty                                    ? QStringLiteral ( "本机播放 Spotify 即可跟随" )
-        : play.mode () == Playback::Mode::Follow ? QStringLiteral ( "正在跟随 Spotify" )
-                                                 : QStringLiteral ( "当前为静音歌词预览" )
-    );
+    if ( !remote )
+        account->setToolTip ( QStringLiteral ( "退出静音预览，恢复跟随 Spotify 播放" ) );
     cover->setAccessibleName ( activate->text () );
-    auto*       panel = static_cast<AlbumPanel*> ( banner );
-    const auto& image = empty ? Playback::sampleCover () : play.cover ();
-    if ( panel->texture.cacheKey () != image.cacheKey () || cover->icon ().isNull () )
+    cover->setToolTip ( activate->text () );
+    const auto& image = play.cover ();
+    const auto  key   = empty ? ( look.light ? -2 : -3 ) : image.cacheKey ();
+    if ( artworkKey != key )
     {
-        cover->setIcon ( artIcon ( image, 260, 14 ) );
-        panel->texture = image;
+        artworkKey = key;
+        if ( empty )
+        {
+            QPixmap icon ( 112, 112 );
+            icon.fill ( Qt::transparent );
+            icon.setDevicePixelRatio ( 2 );
+            QPainter painter ( &icon );
+            drawGlyph (
+                painter,
+                "audio-lines",
+                QRectF ( 2, 2, 52, 52 ),
+                QColor ( look.light ? "#357260" : "#86b9a8" )
+            );
+            painter.end ();
+            cover->setIcon ( QIcon ( icon ) );
+        }
+        else
+            cover->setIcon ( artIcon ( image, 150, 6 ) );
     }
-    panel->bright = look.light;
-    panel->update ();
-    const QString color = look.light ? "#121d19" : "#f6f8f7";
-    for ( auto* l : { heading, greeting, heroTitle, quickHeader, status, recentHeader, collectionHeader } )
-        l->setStyleSheet ( "QLabel { color:" + color + "; background:transparent; }" );
-    heroLabel->setStyleSheet ( look.light ? "color:#127a50;" : "color:#7deaaf;" );
-    heroArtist->setStyleSheet ( look.light ? "color:#43564d;" : "color:#c3cfc9;" );
-    welcomeHint->setStyleSheet ( look.light ? "color:#43564d;" : "color:#abc4b9;" );
-    for ( auto* b : cards )
-    {
-        static_cast<ActionTile*> ( b )->bright = look.light;
-        b->update ();
-    }
+    const QString color = look.light ? "#121d19" : "#f1f2f3";
+    for ( auto* label : { heading, homeTitle, songTitle, status, recentHeader, collectionHeader } )
+        label->setStyleSheet ( "QLabel { color:" + color + "; background:transparent; }" );
+    songArtist->setStyleSheet ( look.light ? "color:#43564d;" : "color:#a2a7a7;" );
+    const auto rule = look.light ? "background:#d9dedc;" : "background:#2d2f30;";
+    topRule->setStyleSheet ( rule );
+    bottomRule->setStyleSheet ( rule );
+    lyricHost->setStyleSheet ( look.light ? "QWidget#homeLyrics {background:#1b2220;}" : "" );
+    welcome->update ();
     layoutHome ();
-    update ();
 }
 
 void Library::go ( Page page, const QString& queryText, bool lyrics )

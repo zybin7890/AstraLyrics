@@ -469,10 +469,11 @@ void Canvas::resetLayout ()
     const auto& doc       = play.document ();
     const int   body      = qMax ( 42, width () - 54 );
     const bool  immersive = !look.theater && !docked;
-    const int   size      = docked ? qBound ( 16, qRound ( look.size * .54 ), 34 )
-                                   : qBound ( 17, qRound ( look.size * qBound ( .74, width () / 490., 1.15 ) ), 80 );
-    double      y         = 0;
-    int         ordinal   = 0;
+    const int   size =
+        docked ? qBound ( 16, qRound ( look.size * qBound ( .54, width () / 930., .76 ) ), width () < 410 ? 34 : 46 )
+               : qBound ( 17, qRound ( look.size * qBound ( .74, width () / 490., 1.15 ) ), 80 );
+    double y       = 0;
+    int    ordinal = 0;
     rows.reserve ( doc.lines.size () );
     for ( const auto& lyric : doc.lines )
     {
@@ -502,17 +503,23 @@ void Canvas::resetLayout ()
             }
             if ( look.translate && !lyric.translation.isEmpty () )
             {
-                const int secondary = qMax ( 13, qRound ( mainSize * ( immersive ? .50 : .55 ) ) );
+                const int secondary = qMax ( 13, qRound ( mainSize * ( immersive || docked ? .50 : .55 ) ) );
                 item->translation.set (
                     lyric.translation,
-                    textFont ( secondary, immersive ? QFont::Medium : QFont::DemiBold, family ),
+                    textFont (
+                        secondary,
+                        docked      ? QFont::Normal
+                        : immersive ? QFont::Medium
+                                    : QFont::DemiBold,
+                        family
+                    ),
                     body,
                     item->align,
                     immersive
                 );
                 item->height += item->translation.height + 4;
             }
-            y += item->height + qMax ( 10., mainSize * ( look.theater ? .56 : .72 ) );
+            y += item->height + qMax ( 10., mainSize * ( look.theater ? .56 : docked && width () > 495 ? .86 : .72 ) );
         }
         rows.emplace_back ( std::move ( item ) );
     }
@@ -561,14 +568,18 @@ qreal Canvas::offsetAt ( int i ) const
 qreal Canvas::targetY ( int i ) const
 {
     const auto& row = *rows[ i ];
-    if ( row.height <= height () * .8 || !row.main.layout || look.theater || docked || !look.words )
+    if ( row.height <= height () * .8 || !row.main.layout || look.theater )
         return row.middle ();
-    const auto& line = play.document ().lines[ i ];
-    if ( line.words.isEmpty () )
+    const auto& line       = play.document ().lines[ i ];
+    const bool  timedWords = look.words && !line.words.isEmpty ();
+    if ( !timedWords && ( !docked || !play.document ().timed || line.end <= line.start ) )
         return row.middle ();
     // A single timed verse can be taller than a compact window. Follow its
     // visual line while retaining the original index for seeking and export.
-    const int  cursor = qBound ( 0, qFloor ( line.progress ( play.lyricPosition () ) ), int ( line.text.size () ) - 1 );
+    const auto now = play.lyricPosition ();
+    const auto progress =
+        timedWords ? line.progress ( now ) : line.text.size () * lyric_fraction ( now, line.start, line.end );
+    const int  cursor = qBound ( 0, qFloor ( progress ), int ( line.text.size () ) - 1 );
     const auto part   = row.main.layout->lineForTextPosition ( cursor );
     if ( !part.isValid () )
         return row.middle ();
@@ -693,6 +704,8 @@ void Canvas::paintRow ( QPainter& p, int i, const QRectF& box, qint64 now )
     if ( hover )
         emphasis = qMax ( .75, emphasis );
     double opacity = look.theater ? ( line.start > now ? .74 : .67 ) : ( line.start > now ? .46 : .38 );
+    if ( docked && i == focused + 1 && line.start > now )
+        opacity = .64;
     if ( manual )
         opacity = .76;
     const double scale = look.theater ? 1 : .945 + .055 * emphasis;
@@ -722,7 +735,7 @@ void Canvas::paintRow ( QPainter& p, int i, const QRectF& box, qint64 now )
         opacity += .06 * ( 1. - softness );
     const double edge     = qMin ( 80., height () * .17 );
     const bool   atEdge   = box.top () < edge || box.bottom () > height () - edge;
-    const int    viewport = immersive && atEdge && !manual && !hover && !active ? height () : 0;
+    const int    viewport = ( immersive || docked ) && atEdge && !manual && !hover && !active ? height () : 0;
     if ( immersive && play.document ().timed && !manual && !hover && !active && !line.text.isEmpty ()
          && row.height < height () && softness > .005 )
     {
@@ -802,10 +815,10 @@ void Canvas::paintRow ( QPainter& p, int i, const QRectF& box, qint64 now )
             line,
             now,
             look,
-            immersive && row.height > height () * .8 ? height () : 0,
+            ( immersive || docked ) && row.height > height () * .8 ? height () : 0,
             row.glow,
             i,
-            immersive ? &wrappedLines : nullptr
+            immersive || docked ? &wrappedLines : nullptr
         );
     }
     else
