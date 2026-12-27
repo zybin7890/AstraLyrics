@@ -1,6 +1,6 @@
 # Astra Lyrics
 
-在音乐库旁显示逐字歌词，或把封面和歌词铺满屏幕。播放进度跟随 Spotify，点任意一行就能跳到那里。
+打开主页就能跟随 Spotify 看逐字歌词。点一句跳到对应时间，也可以把歌词放在音乐库旁边、贴在桌面上或全屏阅读。
 
 [下载安装包](https://github.com/zybin7890/AstraLyrics/releases/latest) · [使用手册与快捷键](lyrics/README.md) · [从源码构建](BUILDING.md)
 
@@ -17,9 +17,9 @@
 
 ## 大窗口和小窗口
 
-窗口较窄时，导航会收进顶部图标栏。点放大镜或用 Ctrl+K 打开搜索。主页和账号设置可以滚动查看。
+没有播放时可以直接拖入歌词文件。开始播放后，主页会显示当前歌词和译文。滚动浏览后，点“回到当前行”恢复跟随。窄窗口把导航收进顶部图标栏，长句会在换行后继续跟随。
 
-<p><img src="docs/home.png" width="70%" alt="歌词工具和播放入口"> <img src="docs/home-narrow.png" width="25%" alt="390 像素宽的首页"></p>
+<p><img src="docs/home.png" width="70%" alt="主页跟随当前歌词"> <img src="docs/home-narrow.png" width="25%" alt="390 像素宽的首页"></p>
 
 ## 沉浸视图的操作
 
@@ -46,6 +46,8 @@ Astra Lyrics 是独立客户端。Spotify 为 Spotify AB 的商标。软件包�
 ## 整首歌词偏早或偏晚
 
 按 Ctrl+Shift+T，或右键点歌词选“按这句校准时间”。选中一句，听到开头时按空格，整首歌词就会跟着对齐，播放进度保持不变。点“应用”保存，按 Esc 恢复。桌面歌词和小浮窗里的长句也会按播放进度平移。
+
+![选择一句对齐到当前播放时间](docs/align.png)
 
 ## 自己给歌词打时间点
 
@@ -86,7 +88,7 @@ Windows 11 x64 可选当前用户安装包或便携 ZIP。便携版请完整解�
 Debian 13 amd64 下载 DEB 后，在下载目录运行以下命令。
 
 ```sh
-sudo apt install ./astralyrics_1.8.0_amd64.deb
+sudo apt install ./astralyrics_1.9.0_amd64.deb
 ```
 
 ## 许可
