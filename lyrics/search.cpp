@@ -39,6 +39,8 @@ void Library::setupSearch ()
     if ( searchTabs )
         return;
     // Create the extra controls only when the user opens Search.
+    // The style already reserves 28 px for the menu arrow in the text rectangle.
+    scope->setStyleSheet ( "QComboBox#searchScope {padding-right:4px;}" );
     auto* column = static_cast<QVBoxLayout*> ( browser->layout () );
     search->setFixedHeight ( 43 );
     search->setFont ( textFont ( 15, QFont::Medium ) );
