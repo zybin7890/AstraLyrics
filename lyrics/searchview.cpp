@@ -19,24 +19,30 @@ enum class Layout
     Hero,
     Song,
     Artist,
-    Album
+    Album,
+    Playlist
 };
 
 QString subtitle ( const SpotifyItem& item, Layout layout )
 {
-    const bool artist = item.uri.startsWith ( "spotify:artist:" );
-    const bool album  = item.uri.startsWith ( "spotify:album:" );
+    const bool artist   = item.uri.startsWith ( "spotify:artist:" );
+    const bool album    = item.uri.startsWith ( "spotify:album:" );
+    const bool playlist = item.uri.startsWith ( "spotify:playlist:" );
     if ( artist )
         return QStringLiteral ( "艺人" );
     if ( layout == Layout::Song )
         return item.artist;
     QStringList parts;
-    if ( layout == Layout::Hero )
+    if ( playlist && ( layout == Layout::Hero || item.artist.isEmpty () ) )
+        parts << QStringLiteral ( "歌单" );
+    else if ( layout == Layout::Hero )
         parts << ( album ? QStringLiteral ( "专辑" ) : QStringLiteral ( "歌曲" ) );
     else if ( !item.releaseDate.isEmpty () )
         parts << item.releaseDate.left ( 4 );
     if ( !item.artist.isEmpty () )
         parts << item.artist;
+    if ( playlist && item.trackCount >= 0 )
+        parts << QStringLiteral ( "%1 项" ).arg ( item.trackCount );
     return parts.join ( QStringLiteral ( "  ·  " ) );
 }
 } // namespace
@@ -195,9 +201,10 @@ protected:
             const int gap = side / 3;
             drawGlyph (
                 p,
-                artist  ? "mic"
-                : track ? "music"
-                        : "disc-3",
+                artist                                        ? "mic"
+                : track                                       ? "music"
+                : item.uri.startsWith ( "spotify:playlist:" ) ? "list-music"
+                                                              : "disc-3",
                 cover.adjusted ( gap, gap, -gap, -gap ),
                 muted
             );
@@ -297,10 +304,11 @@ SearchView::SearchView ( Style& style, SpotifyClient* client, QWidget* parent )
         );
         return Section{ heading, link, {} };
     };
-    best    = section ( QStringLiteral ( "最佳匹配" ), AllMusic, "" );
-    tracks  = section ( QStringLiteral ( "歌曲" ), Songs, "moreSongs" );
-    artists = section ( QStringLiteral ( "艺人" ), Artists, "moreArtists" );
-    albums  = section ( QStringLiteral ( "专辑" ), Albums, "moreAlbums" );
+    best      = section ( QStringLiteral ( "最佳匹配" ), AllMusic, "" );
+    tracks    = section ( QStringLiteral ( "歌曲" ), Songs, "moreSongs" );
+    artists   = section ( QStringLiteral ( "艺人" ), Artists, "moreArtists" );
+    albums    = section ( QStringLiteral ( "专辑" ), Albums, "moreAlbums" );
+    playlists = section ( QStringLiteral ( "歌单" ), PlaylistSearch, "morePlaylists" );
     delay.setSingleShot ( true );
     delay.setInterval ( 55 );
     connect ( &delay, &QTimer::timeout, this, &SearchView::loadArt );
@@ -323,7 +331,7 @@ void SearchView::discard ()
     visible.clear ();
     revision    = 0;
     paletteMode = -1;
-    for ( auto* section : { &best, &tracks, &artists, &albums } )
+    for ( auto* section : { &best, &tracks, &artists, &albums, &playlists } )
     {
         qDeleteAll ( section->cards );
         section->cards.clear ();
@@ -390,6 +398,7 @@ void SearchView::display ( const SpotifyOverview& data, quint64 id )
     add ( tracks, data.tracks, Layout::Song, "searchSong" );
     add ( artists, data.artists, Layout::Artist, "searchArtist" );
     add ( albums, data.albums, Layout::Album, "searchAlbum" );
+    add ( playlists, data.playlists, Layout::Playlist, "searchPlaylist" );
     refreshStyle ();
     layoutResults ();
     verticalScrollBar ()->setValue ( 0 );
@@ -402,7 +411,7 @@ void SearchView::refreshStyle ()
     paletteMode       = int ( look.light );
     const QString fg  = look.light ? "#173228" : "#fafcfb";
     const QString sub = look.light ? "#304d40" : "#bdcbc6";
-    for ( auto* s : { &best, &tracks, &artists, &albums } )
+    for ( auto* s : { &best, &tracks, &artists, &albums, &playlists } )
     {
         s->heading->setStyleSheet ( "color:" + fg + ";background:transparent;" );
         s->link->setStyleSheet (
@@ -431,13 +440,15 @@ void SearchView::layoutResults ()
     const int  column = split ? qBound ( 276, width * 40 / 100, 410 ) : width;
     auto       place  = [ & ] ( Section& s, int x, int w, int count, int height )
     {
-        if ( s.cards.isEmpty () )
+        if ( s.cards.isEmpty () && !( &s == &playlists && s.hasNext ) )
             return 0;
         s.heading->setGeometry ( x + 4, y, w - 90, 32 );
         s.heading->show ();
         s.link->setGeometry ( x + w - 72, y + 1, 72, 30 );
         s.link->setVisible ( s.hasNext || s.cards.size () > count );
-        const bool shelf = &s == &albums || &s == &artists;
+        if ( s.cards.isEmpty () )
+            return 38;
+        const bool shelf = &s == &albums || &s == &artists || &s == &playlists;
         const int  span  = shelf ? w / count : w;
         for ( int i = 0; i < s.cards.size (); ++i )
         {
@@ -460,7 +471,7 @@ void SearchView::layoutResults ()
     const int songs = place ( tracks, start, width - start, 4, 56 );
     if ( songs )
         y += qMax ( songs, split ? hero : 0 ) + 19;
-    for ( auto* s : { &artists, &albums } )
+    for ( auto* s : { &artists, &albums, &playlists } )
     {
         const int columns = qBound ( 2, ( width + 12 ) / 150, 8 );
         const int h       = place ( *s, 0, width, columns, width / columns + 52 );
@@ -493,7 +504,7 @@ void SearchView::loadArt ()
 
 void SearchView::receiveCover ( const QString& url, const QImage& image )
 {
-    for ( auto* s : { &best, &tracks, &artists, &albums } )
+    for ( auto* s : { &best, &tracks, &artists, &albums, &playlists } )
         for ( auto* card : s->cards )
         {
             if ( card->item.imageUrl == url )

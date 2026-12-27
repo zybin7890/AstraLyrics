@@ -254,7 +254,7 @@ private slots:
         QVERIFY ( searchPath ( "A", SpotifySearch::Album, 1000 ).isEmpty () );
         QCOMPARE (
             searchPath ( "  潮 +& ", SpotifySearch::All, 0 ),
-            "/search?type=track,artist,album&best_match=true&limit=10&offset=0&q=%E6%BD%AE%20%2B%26"
+            "/search?type=track,artist,album,playlist&best_match=true&limit=10&offset=0&q=%E6%BD%AE%20%2B%26"
         );
         QVERIFY ( searchPath ( "A", SpotifySearch::All, 10 ).isEmpty () );
         QVERIFY ( searchPath ( QString ( 251, 'x' ), SpotifySearch::Track, 0 ).isEmpty () );
@@ -281,6 +281,42 @@ private slots:
         QCOMPARE ( mixed->albums.items.first ().uri, album );
         QCOMPARE ( mixed->albums.nextOffset, -1 );
         QCOMPARE ( mixed->artists.items.first ().title, "北 岬" );
+        QCOMPARE (
+            searchPath ( "  潮 +& ", SpotifySearch::Playlist, 10 ),
+            "/search?type=playlist&limit=10&offset=10&q=%E6%BD%AE%20%2B%26"
+        );
+        const QJsonObject collection{
+            { "uri", list },
+            { "name", "山谷慢车" },
+            { "owner", QJsonObject{ { "display_name", "青柠" } } },
+            { "items", QJsonObject{ { "total", 64 } } }
+        };
+        const QJsonObject lists{
+            { "items", QJsonArray{ QJsonValue::Null, item, collection, QJsonObject{ { "uri", list } } } },
+            { "limit", 10 },
+            { "total", 22 },
+            { "offset", 10 },
+            { "next", "ignored" }
+        };
+        const auto page = catalogPage ( { { "playlists", lists } } );
+        QCOMPARE ( page.nextOffset, 20 );
+        QCOMPARE ( page.items.size (), 1 );
+        QCOMPARE ( page.items.first ().position, 12 );
+        QCOMPARE ( page.items.first ().artist, "青柠" );
+        QCOMPARE ( page.items.first ().trackCount, 64 );
+        const auto found = searchOverview (
+            { { "playlists", lists }, { "best_match", QJsonObject{ { "items", QJsonArray{ collection } } } } }
+        );
+        QVERIFY ( found && !found->empty () );
+        QCOMPARE ( found->best.uri, list );
+        QCOMPARE ( found->playlists.items.size (), 1 );
+        QCOMPARE ( found->playlists.items.first ().title, "山谷慢车" );
+        const auto unavailable =
+            searchOverview ( { { "playlists", QJsonObject{ { "items", QJsonArray{ QJsonValue::Null } } } } } );
+        QVERIFY ( unavailable && unavailable->empty () );
+        auto boundary        = lists;
+        boundary[ "offset" ] = 990;
+        QCOMPARE ( catalogPage ( { { "playlists", boundary } } ).nextOffset, -1 );
         QVERIFY ( !searchOverview ( {} ) );
         const auto none = searchOverview ( { { "tracks", QJsonObject{ { "items", QJsonArray{} } } } } );
         QVERIFY ( none && none->empty () );

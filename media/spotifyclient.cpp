@@ -621,6 +621,11 @@ struct SpotifyClient::Impl
                     }
                     else if ( status == 403 && control )
                         report ( "无法控制播放，请检查 Premium 资格、设备和授权。" );
+                    else if (
+                        ( status == 403 || status == 404 ) && verb == "GET" && path.startsWith ( "/playlists/" )
+                        && path.contains ( "/items?" )
+                    )
+                        report ( status == 403 ? "当前账户无权读取歌单曲目。" : "Spotify 未提供这份歌单的曲目。" );
                     else if ( status == 403 )
                         report ( "Spotify 暂未允许访问，请检查账户授权和内容可见性。" );
                     else if ( status == 404 && control )
@@ -840,7 +845,9 @@ struct SpotifyClient::Impl
                     : path.startsWith ( "/search?type=artist" ) ? o.value ( "artists" ).toObject ().value ( "items" )
                     : path.startsWith ( "/search?type=album" )  ? o.value ( "albums" ).toObject ().value ( "items" )
                     : path.startsWith ( "/search?type=track" )  ? o.value ( "tracks" ).toObject ().value ( "items" )
-                                                                : o.value ( "items" );
+                    : path.startsWith ( "/search?type=playlist" )
+                        ? o.value ( "playlists" ).toObject ().value ( "items" )
+                        : o.value ( "items" );
                 if ( !entries.isArray () )
                 {
                     emit q.pageFailed ( "Spotify 未返回可读取的列表，请稍后重试。" );

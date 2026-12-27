@@ -15,7 +15,8 @@ enum SearchScope
     LyricSearch,
     Albums,
     Artists,
-    AllMusic
+    AllMusic,
+    PlaylistSearch
 };
 class SearchTile;
 
@@ -58,7 +59,7 @@ private:
         QList<SearchTile*> cards;
         bool               hasNext = false;
     };
-    Section            best, tracks, artists, albums;
+    Section            best, tracks, artists, albums, playlists;
     QList<SearchTile*> visible;
     QTimer             delay;
     QSet<QString>      requested;

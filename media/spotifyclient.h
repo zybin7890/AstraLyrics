@@ -10,7 +10,8 @@ enum class SpotifySearch
     Track,
     Album,
     Artist,
-    All
+    All,
+    Playlist
 };
 enum class SpotifyReleases
 {
@@ -42,10 +43,11 @@ struct SpotifyPage
 struct SpotifyOverview
 {
     SpotifyItem best;
-    SpotifyPage tracks, artists, albums;
+    SpotifyPage tracks, artists, albums, playlists;
     bool        empty () const
     {
-        return best.uri.isEmpty () && tracks.items.isEmpty () && artists.items.isEmpty () && albums.items.isEmpty ();
+        return best.uri.isEmpty () && tracks.items.isEmpty () && artists.items.isEmpty () && albums.items.isEmpty ()
+            && playlists.items.isEmpty () && playlists.nextOffset < 0;
     }
 };
 struct SpotifyDevice

@@ -760,6 +760,160 @@ private slots:
         QVERIFY ( component ( "searchConnect" )->isVisible () );
         QVERIFY ( !api->connected () && !main->transport ().connection ().isEnabled () );
     }
+    void playlistSearch ()
+    {
+        auto       original = std::move ( main );
+        const auto restore  = qScopeGuard (
+            [ & ]
+            {
+                main = std::move ( original );
+            }
+        );
+        main = std::make_unique<Window> ( temporary.filePath ( "playlist-search.ini" ) );
+        main->resize ( 1200, 834 );
+        main->show ();
+        main->activateWindow ();
+        QVERIFY ( QTest::qWaitForWindowActive ( main.get () ) );
+        auto* api     = main->transport ().connection ().spotify ();
+        auto* library = main->findChild<Library*> ();
+        auto* field   = main->findChild<QLineEdit*> ( "searchQuery" );
+        auto* scope   = main->findChild<QComboBox*> ( "searchScope" );
+        auto* rows    = main->findChild<QListWidget*> ( "libraryResults" );
+        auto* status  = main->findChild<QLabel*> ( "libraryStatus" );
+        QVERIFY ( library && field && scope && rows && status && !api->connected () );
+        QVERIFY ( !main->transport ().connection ().isEnabled () );
+        api->connectionChanged ( true );
+        QSignalSpy failed ( api, &SpotifyClient::pageFailed );
+        auto       request = [ & ] ( const QString& button )
+        {
+            const QSignalBlocker offline ( api );
+            click ( button );
+        };
+        const QStringList titles{
+            "慢车穿过群山",
+            "周日早餐的爵士乐",
+            "南岸夜跑 · 5 公里",
+            "候鸟的迁徙地图",
+            "小城放映厅",
+            "窗台上的薄荷",
+            "厨房里的老唱片",
+            "纸上星河",
+            "雨中骑行",
+            "沉入深蓝"
+        };
+        const QStringList      owners{ "青柠", "白露电台", "小伍", "西风社", "镜头之外" };
+        SpotifyOverview        data;
+        QHash<QString, QImage> art;
+        for ( int i = 0; i < titles.size (); ++i )
+        {
+            const auto url = "mock:playlist/" + QString::number ( i );
+            const auto key = QString ( 22, QChar ( 'a' + i ) );
+            art.insert ( url, albumImage ( i ) );
+            SpotifyItem item{ titles[ i ], owners[ i % owners.size () ], {}, "spotify:playlist:" + key, url };
+            item.trackCount = 32 + i * 7;
+            data.playlists.items << item;
+            if ( i < 3 )
+                data.tracks.items << SpotifyItem{
+                    QStringList{ "慢车到站", "南岸慢车", "山谷来信" }[ i ],
+                    item.artist,
+                    {},
+                    "spotify:track:" + key,
+                    "mock:playlist/" + QString::number ( 9 - i ),
+                    178000 + i * 9070
+                };
+        }
+        data.playlists.nextOffset = 10;
+        data.playlists.total      = 12;
+        data.best                 = data.playlists.items.first ();
+        auto covers               = [ & ]
+        {
+            for ( auto it = art.cbegin (); it != art.cend (); ++it )
+                api->coverReady ( it.key (), it.value () );
+            QCoreApplication::processEvents ();
+        };
+        click ( "nav1" );
+        field->setText ( "慢车" );
+        request ( "searchSubmit" );
+        click ( "searchPlaylists" ); // Reuse the pending mixed response.
+        api->overviewReady ( data );
+        QCOMPARE ( scope->currentIndex (), PlaylistSearch );
+        QCOMPARE ( rows->count (), 10 );
+        click ( "searchAll" );
+        covers ();
+        QVERIFY ( component ( "searchBest0" )->accessibleName ().contains ( "歌单" ) );
+        QVERIFY ( component ( "searchPlaylist0" )->accessibleName ().contains ( "青柠" ) );
+        QVERIFY ( component ( "morePlaylists" )->isVisible () );
+        snapshot ( *main, "playlist-search-overview" );
+        main->resize ( 390, 748 );
+        QCoreApplication::processEvents ();
+        auto* tabs = component ( "searchTabs" );
+        QVERIFY ( tabs->isVisible () );
+        for ( auto* tab : tabs->findChildren<QPushButton*> () )
+            QVERIFY (
+                tabs->rect ().contains ( tab->geometry () )
+                && tab->width () > tab->fontMetrics ().horizontalAdvance ( tab->text () )
+            );
+        auto* overview = main->findChild<SearchView*> ( "searchOverview" );
+        QVERIFY ( overview && !overview->horizontalScrollBar ()->maximum () );
+        overview->verticalScrollBar ()->setValue ( overview->verticalScrollBar ()->maximum () );
+        snapshot ( *main, "playlist-search-narrow" );
+        request ( "searchPlaylist0" );
+        QCOMPARE ( library->page (), Library::Page::Playlist );
+        api->pageFailed ( "Spotify 未提供这份歌单的曲目。" );
+        QVERIFY ( component ( "collectionLink" )->isVisible () && !component ( "playCollection" )->isVisible () );
+        QVERIFY ( !component ( "playlistEdit" )->isVisible () && !component ( "playlistSearch" )->isVisible () );
+        QCOMPARE ( status->text (), "Spotify 未提供这份歌单的曲目。" );
+        main->resize ( 390, 460 );
+        QCoreApplication::processEvents ();
+        QVERIFY ( component ( "collectionLink" )->isVisible () );
+        snapshot ( *main, "playlist-search-restricted" );
+        request ( "refreshList" );
+        api->pageReady ( { {}, -1, 0 } );
+        QCOMPARE ( status->text (), "空歌单" );
+        QVERIFY ( !component ( "playCollection" )->isVisible () );
+        click ( "back" );
+        QVERIFY ( overview->isVisible () );
+        QVERIFY ( scope->isVisible () );
+        QCOMPARE ( scope->itemText ( PlaylistSearch ), "歌单" );
+        main->resize ( 390, 748 );
+        QCoreApplication::processEvents ();
+        click ( "morePlaylists" );
+        QCOMPARE ( rows->count (), 10 );
+        QVERIFY ( !component ( "addToQueue" )->isVisible () );
+        covers ();
+        snapshot ( *main, "playlist-search-grid" );
+        QTest::keyClick ( rows, Qt::Key_5, Qt::AltModifier );
+        QCOMPARE ( scope->currentIndex (), LyricSearch );
+        QVERIFY ( component ( "searchSources" )->isVisible () );
+        QTest::keyClick ( field, Qt::Key_6, Qt::AltModifier );
+        QCOMPARE ( scope->currentIndex (), PlaylistSearch );
+        QCOMPARE ( rows->count (), 10 );
+        request ( "nextPage" );
+        api->pageReady ( { data.playlists.items.mid ( 8 ), -1, 12 } );
+        QCOMPARE ( rows->count (), 2 );
+        rows->setCurrentRow ( 1 );
+        request ( "openResult" );
+        QCOMPARE ( library->page (), Library::Page::Playlist );
+        api->pageReady ( data.tracks );
+        QCOMPARE ( rows->count (), 3 );
+        click ( "back" );
+        QCOMPARE ( scope->currentIndex (), PlaylistSearch );
+        QCOMPARE ( rows->currentRow (), 1 );
+        QCOMPARE ( rows->count (), 2 );
+        click ( "previousPage" );
+        QCOMPARE ( rows->count (), 10 );
+        QCOMPARE ( failed.count (), 1 ); // Only the explicit restriction signal.
+        field->selectAll ();
+        QTest::keyClicks ( field, "new" );
+        request ( "searchSubmit" );
+        QTest::keyClicks ( field, "er" );
+        api->pageReady ( data.playlists );
+        QCOMPARE ( rows->count (), 0 );
+        request ( "searchSubmit" );
+        api->pageReady ( { {}, -1, 0 } );
+        QVERIFY ( status->isVisible () && !component ( "openResult" )->isVisible () );
+        QVERIFY ( !api->connected () );
+    }
     void artistsAndLibrary ()
     {
         auto       original = std::move ( main );

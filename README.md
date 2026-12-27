@@ -37,11 +37,15 @@ Astra Lyrics 是独立客户端。Spotify 为 Spotify AB 的商标。软件包�
 
 <p><img src="docs/queue.png" width="54%" alt="播放队列示例"> <img src="docs/soloist.png" width="42%" alt="本机 Soloist 配置"></p>
 
-## 同时查歌曲、艺人和专辑
+## 搜索歌曲、艺人、专辑和歌单
 
-连接 Spotify 后按 Ctrl+K 搜索，或粘贴 open.spotify.com 分享链接、Spotify URI 并按回车查看歌曲、专辑、歌单和艺人。打开分享内容不会自动播放。按 Ctrl+Tab 切换分类，Alt+1 至 Alt+5 分别打开全部、歌曲、艺人、专辑和歌词。下图使用本地示例展示宽屏与窄屏布局。
+连接 Spotify 后按 `Ctrl+K`，输入名称，或粘贴 open.spotify.com 分享链接、Spotify URI 后按回车。打开分享内容不会自动播放。
 
-<p><img src="docs/search.png" width="70%" alt="综合搜索示例"> <img src="docs/search-compact.png" width="25%" alt="窄窗口中的综合搜索"></p>
+按 `Alt+6` 只看歌单，点开后查看曲目。若 Spotify 未提供曲目列表，可在右上角点“在 Spotify 打开”，或按 `F5` 重试。按 `Ctrl+Tab` 轮换分类，`Alt+1` 至 `Alt+5` 依次打开全部、歌曲、艺人、专辑和歌词。
+
+<p><img src="docs/search.png" width="70%" alt="在歌曲和歌单中搜索慢车"> <img src="docs/search-compact.png" width="25%" alt="窄窗口中的歌单搜索"></p>
+
+搜索和唱片页截图中的名称、头像和封面均为[离线测试样本](lyrics/tests/library-art.md)。连接账号后，页面显示 Spotify 返回的内容。
 
 ## 整首歌词偏早或偏晚
 
@@ -90,7 +94,7 @@ Windows 11 x64 可选当前用户安装包或便携 ZIP。便携版请完整解�
 Debian 13 amd64 下载 DEB 后，在下载目录运行以下命令。
 
 ```sh
-sudo apt install ./astralyrics_1.9.0_amd64.deb
+sudo apt install ./astralyrics_1.10.0_amd64.deb
 ```
 
 ## 许可

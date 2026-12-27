@@ -105,6 +105,8 @@ static SpotifyItem parseItem ( QJsonObject item )
         t.releaseDate = item.value ( "release_date" ).toString ();
         t.trackCount  = item.value ( "total_tracks" ).toInt ( -1 );
     }
+    else if ( playlist )
+        t.trackCount = item.value ( "items" ).toObject ().value ( "total" ).toInt ( -1 );
     t.imageUrl = coverUrl ( item );
     t.duration = item.value ( "duration_ms" ).toInteger ();
     t.playable = item.value ( "is_playable" ).toBool ( true ) && !item.value ( "is_local" ).toBool ()
@@ -117,21 +119,25 @@ SpotifyPage catalogPage ( const QJsonObject& response )
     const bool  queue = response.value ( "queue" ).isArray ();
     if ( queue )
         result.current = parseItem ( response.value ( "currently_playing" ).toObject () );
-    const auto page    = response.contains ( "tracks" )           ? response.value ( "tracks" ).toObject ()
-                       : response.contains ( "albums" )           ? response.value ( "albums" ).toObject ()
-                       : response.value ( "artists" ).isObject () ? response.value ( "artists" ).toObject ()
-                                                                  : response;
-    const auto entries = page.value ( queue ? "queue" : "items" ).toArray ();
-    const int  offset  = qMax ( 0, page.value ( "offset" ).toInt () );
-    result.total       = queue ? int ( entries.size () ) : page.value ( "total" ).toInt ( -1 );
-    const auto step    = page.value ( "limit" ).toInt ( int ( entries.size () ) );
+    const bool playlists = response.value ( "playlists" ).isObject ();
+    const auto page      = playlists                                ? response.value ( "playlists" ).toObject ()
+                         : response.contains ( "tracks" )           ? response.value ( "tracks" ).toObject ()
+                         : response.contains ( "albums" )           ? response.value ( "albums" ).toObject ()
+                         : response.value ( "artists" ).isObject () ? response.value ( "artists" ).toObject ()
+                                                                    : response;
+    const auto entries   = page.value ( queue ? "queue" : "items" ).toArray ();
+    const int  offset    = qMax ( 0, page.value ( "offset" ).toInt () );
+    result.total         = queue ? int ( entries.size () ) : page.value ( "total" ).toInt ( -1 );
+    const auto step      = page.value ( "limit" ).toInt ( int ( entries.size () ) );
     if ( !queue && step > 0 && offset <= INT_MAX - step && !page.value ( "next" ).toString ().isEmpty () )
         result.nextOffset = offset + step;
+    if ( playlists && result.nextOffset > 990 )
+        result.nextOffset = -1;
     // Preserve duplicates and absolute indices. Some playlist slots contain null or local items.
     for ( int i = 0; i < entries.size (); ++i )
     {
         auto t = parseItem ( entries.at ( i ).toObject () );
-        if ( t.uri.isEmpty () )
+        if ( t.uri.isEmpty () || ( playlists && ( t.title.trimmed ().isEmpty () || !validUri ( t.uri, "playlist" ) ) ) )
             continue;
         if ( offset <= INT_MAX - i )
             t.position = offset + i;
@@ -152,10 +158,13 @@ QString searchPath ( const QString& term, SpotifySearch type, int offset )
     {
         if ( offset )
             return {};
-        return QStringLiteral ( "/search?type=track,artist,album&best_match=true&limit=10&offset=0&q=" )
+        return QStringLiteral ( "/search?type=track,artist,album,playlist&best_match=true&limit=10&offset=0&q=" )
              + encoded ( query );
     }
-    const auto key = type == SpotifySearch::Artist ? "artist" : type == SpotifySearch::Album ? "album" : "track";
+    const auto key = type == SpotifySearch::Artist   ? "artist"
+                   : type == SpotifySearch::Album    ? "album"
+                   : type == SpotifySearch::Playlist ? "playlist"
+                                                     : "track";
     return QStringLiteral ( "/search?type=%1&limit=10&offset=%2&q=" ).arg ( key ).arg ( offset ) + encoded ( query );
 }
 std::optional<SpotifyOverview> searchOverview ( const QJsonObject& response )
@@ -184,13 +193,14 @@ std::optional<SpotifyOverview> searchOverview ( const QJsonObject& response )
     result.tracks      = read ( "track" );
     result.artists     = read ( "artist" );
     result.albums      = read ( "album" );
+    result.playlists   = read ( "playlist" );
     const auto matches = response.value ( "best_match" ).toObject ().value ( "items" ).toArray ();
     if ( !matches.isEmpty () )
     {
         auto item = parseItem ( matches.first ().toObject () );
         if ( !item.title.trimmed ().isEmpty ()
-             && ( validUri ( item.uri, "artist" ) || validUri ( item.uri, "track" )
-                  || validUri ( item.uri, "album" ) ) )
+             && ( validUri ( item.uri, "artist" ) || validUri ( item.uri, "track" ) || validUri ( item.uri, "album" )
+                  || validUri ( item.uri, "playlist" ) ) )
             result.best = std::move ( item );
     }
     if ( !readable && result.best.uri.isEmpty () )

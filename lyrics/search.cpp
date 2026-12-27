@@ -16,7 +16,7 @@ namespace Lyrics
 {
 namespace
 {
-constexpr int order[] = { AllMusic, Songs, Artists, Albums, LyricSearch };
+constexpr int order[] = { AllMusic, Songs, Artists, Albums, LyricSearch, PlaylistSearch };
 }
 
 void Library::setupSearch ()
@@ -54,10 +54,12 @@ void Library::setupSearch ()
         QStringLiteral ( "歌词" ),
         QStringLiteral ( "专辑" ),
         QStringLiteral ( "艺人" ),
-        QStringLiteral ( "全部" )
+        QStringLiteral ( "全部" ),
+        QStringLiteral ( "歌单" )
     };
-    const QStringList ids{ "searchTracks", "searchLyrics", "searchAlbums", "searchArtists", "searchAll" };
-    auto              shortcut = [ this ] ( QKeySequence sequence, QWidget* target, auto action )
+    const QStringList
+         ids{ "searchTracks", "searchLyrics", "searchAlbums", "searchArtists", "searchAll", "searchPlaylists" };
+    auto shortcut = [ this ] ( QKeySequence sequence, QWidget* target, auto action )
     {
         auto* key = new QShortcut ( sequence, target );
         key->setContext ( Qt::WidgetWithChildrenShortcut );
@@ -246,7 +248,7 @@ void Library::layoutSearch ()
         searchWelcome->findChild<QLabel*> ( "connectArt" )->setVisible ( height () > 409 );
         auto* info = searchWelcome->findChild<QLabel*> ( "connectInfo" );
         info->setText (
-            height () > 305 ? QStringLiteral ( "连接后可查找歌曲、艺人和专辑。\n搜索歌词无需连接 Spotify。" )
+            height () > 305 ? QStringLiteral ( "连接后可查找歌曲、艺人、专辑和歌单。\n搜索歌词无需连接 Spotify。" )
                             : QStringLiteral ( "搜索歌词无需连接 Spotify。" )
         );
         info->setVisible ( height () >= 250 );
@@ -261,10 +263,14 @@ void Library::layoutSearch ()
                           ? status->text () + QStringLiteral ( "    ·    " )
                           : QString ();
     searchBrand->setText ( detail + QStringLiteral ( "Spotify" ) );
+    const int chipWidth = qBound ( 43, ( width () - 24 ) / int ( searchChoices.size () ) - 7, 57 );
     for ( int i = 0; i < searchChoices.size (); ++i )
+    {
+        searchChoices[ i ]->setFixedWidth ( chipWidth );
         if ( order[ i ] == index )
             searchChoices[ i ]->setChecked ( true );
-    searchBrand->setVisible ( width () >= 463 && index != LyricSearch );
+    }
+    searchBrand->setVisible ( width () >= 525 && index != LyricSearch );
     const auto style = look.light ? QStringLiteral ( "color:#365549;background:transparent;" )
                                   : QStringLiteral ( "color:#cae3d6;background:transparent;" );
     if ( searchBrand->styleSheet () != style )
@@ -272,8 +278,10 @@ void Library::layoutSearch ()
     if ( index == AllMusic )
         search->setPlaceholderText (
             width () < 540 ? QStringLiteral ( "搜音乐或粘贴链接" )
-                           : QStringLiteral ( "搜索歌曲、艺人、专辑或粘贴 Spotify 链接" )
+                           : QStringLiteral ( "搜索歌曲、艺人、专辑、歌单或粘贴 Spotify 链接" )
         );
+    else if ( index == PlaylistSearch )
+        search->setPlaceholderText ( QStringLiteral ( "输入歌单名称" ) );
     else if ( index == LyricSearch )
         search->setPlaceholderText (
             tiny ? QStringLiteral ( "歌名 / 艺人" ) : QStringLiteral ( "歌名，或 歌名 / 艺人" )
@@ -289,7 +297,7 @@ void Library::rememberSearch ()
     auto& pos = music->positions[ currentScope ];
     if ( showingOverview )
         pos = { 0, 0, overview->verticalScrollBar ()->value (), overview->selection () };
-    else if ( !listing.items.isEmpty () )
+    else if ( !listing.items.isEmpty () || ( offset && music->pages.contains ( currentScope * 1000 + offset ) ) )
         pos = { offset, results->currentRow (), results->verticalScrollBar ()->value (), {} };
 }
 
@@ -345,8 +353,12 @@ void Library::receiveOverview ( const SpotifyOverview& result )
     music->pages.insert ( Songs * 1000, result.tracks );
     music->pages.insert ( Artists * 1000, result.artists );
     music->pages.insert ( Albums * 1000, result.albums );
+    // An omitted section is not proof that a separate playlist search is empty.
+    if ( !result.playlists.items.isEmpty () || result.playlists.total >= 0 || result.playlists.nextOffset >= 0 )
+        music->pages.insert ( PlaylistSearch * 1000, result.playlists );
     offset = 0;
-    restoreSearch ( false );
+    if ( !restoreSearch ( false ) )
+        query ();
 }
 
 bool Library::restoreSearch ( bool focus )

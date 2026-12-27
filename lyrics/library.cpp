@@ -903,7 +903,8 @@ Library::Library ( Playback& player, QSettings& settings, Style& s, QWidget* par
             QStringLiteral ( "歌词搜索" ),
             QStringLiteral ( "Spotify 专辑" ),
             QStringLiteral ( "Spotify 艺人" ),
-            QStringLiteral ( "全部" ) }
+            QStringLiteral ( "全部" ),
+            QStringLiteral ( "Spotify 歌单" ) }
     );
     row->addWidget ( scope );
     search = new QLineEdit ( browser );
@@ -1293,12 +1294,13 @@ Library::Library ( Playback& player, QSettings& settings, Style& s, QWidget* par
             waitingScope = -1;
             if ( active == Page::Search )
                 searchHint = QStringLiteral ( "按 F5 重试，或换个关键词" );
+            if ( active == Page::Playlist )
+                playlist.error = error;
             showInfo ( error );
             adjustBrowser ();
             auto* list = static_cast<ResultList*> ( results );
-            if ( active != Page::Search )
-                list->prompt = active == Page::Playlist ? QStringLiteral ( "确认歌单可访问，或点击刷新重试" )
-                                                        : QStringLiteral ( "请稍后重试" );
+            if ( active != Page::Search && active != Page::Playlist )
+                list->prompt = QStringLiteral ( "请稍后重试" );
             list->viewport ()->update ();
         }
     );
@@ -1457,8 +1459,9 @@ void Library::adjustBrowser ()
     const bool pages   = !lyrics && active != Page::Recent && active != Page::Queue && linked && !playlist.filtering ()
                       && ( offset > 0 || listing.nextOffset > offset );
     auto*      list    = static_cast<ResultList*> ( results );
+    const bool playlists = active == Page::Search && currentScope == PlaylistSearch;
     const bool grid =
-        active == Page::Artist || active == Page::SavedAlbums
+        playlists || active == Page::Artist || active == Page::SavedAlbums
         || ( active == Page::Search && ( scope->currentIndex () == Artists || scope->currentIndex () == Albums ) );
     // On small windows show complete rows instead of a clipped first card.
     list->setGallery ( grid && height () >= 430, active == Page::Search && currentScope == Artists );
@@ -1468,21 +1471,31 @@ void Library::adjustBrowser ()
                : active == Page::Queue  ? "list-ordered"
                                         : "list-music";
     if ( grid )
-        list->icon = active == Page::Search && scope->currentIndex () == Artists ? "mic" : "disc-3";
+        list->icon = playlists ? "list-music" : active == Page::Search && currentScope == Artists ? "mic" : "disc-3";
     list->prompt = lyrics                      ? QStringLiteral ( "输入歌名，选择要查找的来源" )
                  : !access                     ? QStringLiteral ( "连接 Spotify，查看你的音乐库" )
                  : searching                   ? QStringLiteral ( "正在加载…" )
                  : active == Page::Queue       ? QStringLiteral ( "在歌曲菜单中选择“加入队列”" )
                  : active == Page::SavedAlbums ? QStringLiteral ( "在 Spotify 收藏的专辑会出现在这里" )
                  : active == Page::Artist      ? QStringLiteral ( "暂时没有这类作品" )
-                 : active == Page::Search      ? QStringLiteral ( "搜索歌曲、专辑或艺人" )
+                 : playlists                   ? QStringLiteral ( "按名称查找 Spotify 歌单" )
+                 : active == Page::Search      ? QStringLiteral ( "搜索歌曲、艺人、专辑或歌单" )
                                                : QStringLiteral ( "这里还没有曲目" );
     if ( active == Page::Search && !lyrics && !searchHint.isEmpty () )
         list->prompt = searchHint;
+    const bool failedPlaylist =
+        active == Page::Playlist && !searching && playlist.pages.isEmpty () && !playlist.error.isEmpty ();
+    const bool emptyPlaylist = active == Page::Playlist && !searching && !playlist.filtering ()
+                            && listing.items.isEmpty () && !offset && listing.nextOffset <= 0;
     if ( active == Page::Playlist && linked )
     {
         setupPlaylistSearch ();
-        if ( playlist.filtering () )
+        if ( failedPlaylist )
+            list->prompt = QStringLiteral ( "可在 Spotify 打开，或按 F5 重试" );
+        else if ( emptyPlaylist )
+            list->prompt = listing.total == 0 ? QStringLiteral ( "这份歌单还没有曲目" )
+                                              : QStringLiteral ( "可在 Spotify 中查看这份歌单" );
+        else if ( playlist.filtering () )
         {
             if ( !playlist.error.isEmpty () )
                 list->prompt = QStringLiteral ( "未能检索完整歌单，点击重试继续" );
@@ -1498,7 +1511,7 @@ void Library::adjustBrowser ()
         retryScan->setVisible ( !playlist.error.isEmpty () && playlist.filtering () );
     }
     if ( findBar )
-        findBar->setVisible ( linked && active == Page::Playlist );
+        findBar->setVisible ( linked && active == Page::Playlist && !failedPlaylist && !emptyPlaylist );
     if ( linked
          && ( active == Page::Album || active == Page::SavedAlbums || active == Page::Artist
               || ( active == Page::Search && scope->currentIndex () == Albums ) ) )
@@ -1539,8 +1552,13 @@ void Library::adjustBrowser ()
         groups[ 2 ]->setText ( width () < 450 ? QStringLiteral ( "单曲" ) : groups[ 2 ]->accessibleName () );
         groups[ 4 ]->setText ( width () < 450 ? QStringLiteral ( "参与" ) : groups[ 4 ]->accessibleName () );
     }
-    external->setVisible ( linked && !collection.uri.isEmpty () && ( !compact || active == Page::Artist ) );
-    playAll->setVisible ( linked && ( active == Page::Playlist || active == Page::Album ) );
+    external->setVisible (
+        linked && !collection.uri.isEmpty ()
+        && ( !compact || active == Page::Artist || failedPlaylist || emptyPlaylist )
+    );
+    playAll->setVisible (
+        linked && ( active == Page::Playlist || active == Page::Album ) && !failedPlaylist && !emptyPlaylist
+    );
     playAll->setEnabled ( collection.playable && !collection.uri.isEmpty () );
     playAll->setText ( compact ? QString () : playAll->accessibleName () );
     playAll->setFixedWidth ( compact ? 38 : 108 );
@@ -1548,6 +1566,7 @@ void Library::adjustBrowser ()
     scope->setItemText ( LyricSearch, compact ? QStringLiteral ( "歌词" ) : QStringLiteral ( "歌词搜索" ) );
     scope->setItemText ( Albums, compact ? QStringLiteral ( "专辑" ) : QStringLiteral ( "Spotify 专辑" ) );
     scope->setItemText ( Artists, compact ? QStringLiteral ( "艺人" ) : QStringLiteral ( "Spotify 艺人" ) );
+    scope->setItemText ( PlaylistSearch, compact ? QStringLiteral ( "歌单" ) : QStringLiteral ( "Spotify 歌单" ) );
     scope->setFixedWidth ( compact ? 114 : 150 );
     browser->layout ()->setContentsMargins ( compact ? 12 : 26, 12, compact ? 12 : 26, 15 );
     browser->layout ()->setSpacing ( height () < 350 ? 6 : active == Page::Search ? 10 : 14 );
@@ -2113,6 +2132,8 @@ void Library::refreshSearch ()
         showInfo ( {} );
     else if ( artists )
         showInfo ( QStringLiteral ( "查找 Spotify 艺人，打开后浏览唱片" ) );
+    else if ( scope->currentIndex () == PlaylistSearch )
+        showInfo ( {} );
     else if ( !lyrics )
         showInfo (
             albums ? QStringLiteral ( "搜索 Spotify 专辑，打开后查看全部曲目" )
@@ -2271,10 +2292,11 @@ void Library::query ( bool refresh )
         waitingOffset = offset;
         service->search (
             term,
-            waitingScope == AllMusic  ? SpotifySearch::All
-            : waitingScope == Artists ? SpotifySearch::Artist
-            : waitingScope == Albums  ? SpotifySearch::Album
-                                      : SpotifySearch::Track,
+            waitingScope == AllMusic         ? SpotifySearch::All
+            : waitingScope == Artists        ? SpotifySearch::Artist
+            : waitingScope == Albums         ? SpotifySearch::Album
+            : waitingScope == PlaylistSearch ? SpotifySearch::Playlist
+                                             : SpotifySearch::Track,
             offset
         );
     }
@@ -2371,6 +2393,7 @@ void Library::receiveCover ( const QString& url, const QImage& image )
                 image,
                 active == Page::Shared ? 320
                 : songs[ i ].uri.startsWith ( "spotify:album:" ) || songs[ i ].uri.startsWith ( "spotify:artist:" )
+                        || ( active == Page::Search && currentScope == PlaylistSearch )
                     ? 220
                     : 48,
                 active == Page::Shared ? 14 : 0
@@ -2400,7 +2423,8 @@ void Library::loadCovers ()
         if ( !entry->icon ().isNull () || !visible.intersects ( results->visualItemRect ( entry ) ) )
             continue;
         requestedCovers.insert ( song.imageUrl );
-        const bool card = song.uri.startsWith ( "spotify:album:" ) || song.uri.startsWith ( "spotify:artist:" );
+        const bool card = song.uri.startsWith ( "spotify:album:" ) || song.uri.startsWith ( "spotify:artist:" )
+                       || ( active == Page::Search && currentScope == PlaylistSearch );
         service->requestCover ( song.imageUrl, active == Page::Shared ? 640 : card ? 384 : 100 );
     }
 }
@@ -2439,6 +2463,7 @@ void Library::viewTracks ( const SpotifyPage& page )
     searching = false;
     if ( active == Page::Playlist )
     {
+        playlist.error.clear ();
         playlist.pages.insert ( offset, page );
         if ( playlist.filtering () )
             renderFilter ();
@@ -2469,7 +2494,9 @@ void Library::viewTracks ( const SpotifyPage& page )
     }
     listing = page;
     if ( active == Page::Search && listing.items.isEmpty () )
-        searchHint = QStringLiteral ( "没有找到匹配项，试试缩短关键词" );
+        searchHint = listing.nextOffset > offset    ? QStringLiteral ( "翻到下一页继续查找" )
+                   : currentScope == PlaylistSearch ? QStringLiteral ( "试试更短的歌单名称" )
+                                                    : QStringLiteral ( "没有找到匹配项，试试缩短关键词" );
     if ( active == Page::SavedAlbums )
     {
         for ( const auto& album : listing.items )
@@ -2548,6 +2575,8 @@ void Library::renderTracks ( int first )
             row->setData ( Release, releaseText ( song ) );
             row->setData ( SavedAlbum, albumStates.value ( song.uri ) == AlbumState::Saved );
         }
+        else if ( playlist && song.trackCount >= 0 )
+            row->setData ( Release, QStringLiteral ( "%1 项" ).arg ( song.trackCount ) );
         if ( active == Page::Album )
             row->setData ( SongOrder, ( song.position < 0 ? offset + i : song.position ) + 1 );
         else
@@ -2607,6 +2636,13 @@ void Library::renderTracks ( int first )
         showInfo ( releaseSummary ( false ) );
         status->setToolTip ( status->text () );
     }
+    else if ( active == Page::Playlist && songs.isEmpty () && listing.nextOffset <= offset )
+        showInfo ( listing.total == 0 ? QStringLiteral ( "空歌单" ) : QStringLiteral ( "没有可显示的曲目" ) );
+    else if ( active == Page::Search && currentScope == PlaylistSearch && songs.isEmpty () )
+        showInfo (
+            listing.nextOffset > offset ? QStringLiteral ( "本页没有可显示的歌单" )
+                                        : QStringLiteral ( "没有找到可显示的歌单" )
+        );
     else if ( songs.isEmpty () )
         showInfo (
             listing.nextOffset > offset ? QStringLiteral ( "本页没有可显示的内容，请查看下一页" )
@@ -2836,8 +2872,9 @@ void Library::removePin ( int i )
 }
 void Library::updatePlaylistActions ( const SpotifyItem& song )
 {
-    const bool create  = linked && active == Page::Playlists;
-    const bool details = linked && active == Page::Playlist;
+    const bool create = linked && active == Page::Playlists;
+    const bool details =
+        linked && active == Page::Playlist && ( !playlist.pages.isEmpty () || playlist.error.isEmpty () );
     const bool add =
         linked && ( spotify_data::validUri ( song.uri, "track" ) || spotify_data::validUri ( song.uri, "episode" ) );
     if ( !newPlaylist && ( create || add || details ) )
