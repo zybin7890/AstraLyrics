@@ -4,12 +4,15 @@
 
 #include <cmath>
 #include <QApplication>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QFontDatabase>
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmapCache>
+#include <QPushButton>
 #include <QStyle>
 #include <QStyleFactory>
 #include <QtConcurrentRun>
@@ -270,15 +273,60 @@ void drawGlyph ( QPainter& p, const QString& name, const QRectF& rect, const QCo
     p.restore ();
 }
 
-QIcon actionIcon ( const QString& name )
+static QPixmap actionPixmap ( const QString& name, const QColor& ink )
 {
     QPixmap pix ( 48, 48 );
     pix.fill ( Qt::transparent );
     QPainter p ( &pix );
-    drawGlyph ( p, name, QRectF ( 3, 3, 42, 42 ), white ( .94 ) );
+    drawGlyph ( p, name, QRectF ( 3, 3, 42, 42 ), ink );
     p.end ();
     pix.setDevicePixelRatio ( 2 );
-    return QIcon ( pix );
+    return pix;
+}
+
+QIcon actionIcon ( const QString& name )
+{
+    return QIcon ( actionPixmap ( name, white ( .94 ) ) );
+}
+
+QIcon dialogIcon ( const QString& name, const QColor& ink )
+{
+    QIcon icon ( actionPixmap ( name, ink ) );
+    icon.addPixmap ( actionPixmap ( name, QColor ( "#929b98" ) ), QIcon::Disabled );
+    return icon;
+}
+
+QDialogButtonBox* dialogActions ( QDialog& dialog, const QString& ok )
+{
+    auto* bar    = new QDialogButtonBox ( QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog );
+    auto* accept = bar->button ( QDialogButtonBox::Ok );
+    auto* cancel = bar->button ( QDialogButtonBox::Cancel );
+    accept->setObjectName ( "dialogAccept" );
+    // Keep each action's contrast when keyboard focus changes the default button.
+    bar->setStyleSheet (
+        "QPushButton{background:#2b3034;color:#f6faf8;outline:0;border:1px solid transparent;"
+        "border-radius:12px;padding:0 13px;min-height:34px;font-weight:600;}"
+        "QPushButton:hover{background:#3c4547;}QPushButton:pressed{background:#24282b;}"
+        "QPushButton#dialogAccept{background:#8ce6c5;color:#113c30;}"
+        "QPushButton#dialogAccept:hover{background:#a3f2d6;}QPushButton#dialogAccept:pressed{background:#6acda9;}"
+        "QPushButton:focus,QPushButton#dialogAccept:focus{border-color:#edfff6;}"
+    );
+    accept->setDefault ( true );
+    accept->setText ( ok );
+    cancel->setText ( QStringLiteral ( "取消" ) );
+    accept->setIcon ( dialogIcon ( "check" ) );
+    cancel->setIcon ( dialogIcon ( "x", QColor ( "#f6faf8" ) ) );
+    for ( auto* action : { accept, cancel } )
+    {
+        action->setIconSize ( QSize ( 18, 18 ) );
+        action->setCursor ( Qt::PointingHandCursor );
+    }
+    const int width = qMax ( 92, qMax ( accept->sizeHint ().width (), cancel->sizeHint ().width () ) );
+    accept->setMinimumWidth ( width );
+    cancel->setMinimumWidth ( width );
+    QObject::connect ( bar, &QDialogButtonBox::accepted, &dialog, &QDialog::accept );
+    QObject::connect ( bar, &QDialogButtonBox::rejected, &dialog, &QDialog::reject );
+    return bar;
 }
 
 namespace

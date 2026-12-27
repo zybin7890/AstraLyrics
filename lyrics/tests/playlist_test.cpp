@@ -2,6 +2,7 @@
 #include "surface.h"
 
 #include <QApplication>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QJsonArray>
 #include <QLabel>
@@ -11,6 +12,7 @@
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QTest>
+#include <QVBoxLayout>
 #include <utility>
 
 using namespace Lyrics;
@@ -26,7 +28,24 @@ const auto        second       = QStringLiteral ( "spotify:playlist:" ) + QStrin
 const auto        song         = SpotifyItem{ "蓝色公路", "北岸工作室", {}, "spotify:track:" + QString ( 22, 'T' ) };
 const QJsonObject profile{ { "id", "sample-user" }, { "account_id", account } };
 const QJsonObject added{ { "snapshot_id", "version-two" } };
-QJsonObject       target ( QString title, QString uri, bool published, bool mine = true, bool shared = false )
+bool              hasInk ( const QPushButton* button, QColor expected, QIcon::Mode mode = QIcon::Normal )
+{
+    const auto image  = button->icon ().pixmap ( 24, 24, mode ).toImage ();
+    int        pixels = 0;
+    for ( int y = 0; y < image.height (); ++y )
+        for ( int x = 0; x < image.width (); ++x )
+        {
+            const auto pixel = image.pixelColor ( x, y );
+            if ( pixel.alpha () < 160 )
+                continue;
+            if ( qAbs ( pixel.red () - expected.red () ) > 5 || qAbs ( pixel.green () - expected.green () ) > 5
+                 || qAbs ( pixel.blue () - expected.blue () ) > 5 )
+                return false;
+            ++pixels;
+        }
+    return pixels > 5;
+}
+QJsonObject target ( QString title, QString uri, bool published, bool mine = true, bool shared = false )
 {
     return {
         { "name", title },
@@ -206,6 +225,31 @@ private slots:
         QCoreApplication::setApplicationName ( "AstraPlaylistTest" );
         applyPalette ();
     }
+    void dialogButtons ()
+    {
+        for ( bool preview : { false, true } )
+        {
+            QDialog     dialog;
+            QVBoxLayout layout ( &dialog );
+            auto*       box = dialogActions ( dialog, preview ? "在主窗口中应用" : "应用" );
+            layout.addWidget ( box );
+            dialog.resize ( 354, 80 );
+            dialog.show ();
+            QVERIFY ( QTest::qWaitForWindowExposed ( &dialog ) );
+            auto* accept = box->button ( QDialogButtonBox::Ok );
+            auto* cancel = box->button ( QDialogButtonBox::Cancel );
+            QVERIFY ( accept && cancel );
+            QVERIFY ( hasInk ( accept, QColor ( "#113c30" ) ) );
+            QVERIFY ( hasInk ( cancel, QColor ( "#f6faf8" ) ) );
+            QCOMPARE ( accept->size (), cancel->size () );
+            QVERIFY ( dialog.width () <= 354 && accept->width () >= accept->sizeHint ().width () );
+            accept->setFocus ();
+            QVERIFY ( accept->isDefault () );
+            QTest::keyClick ( &dialog, preview ? Qt::Key_Escape : Qt::Key_Return );
+            QVERIFY ( !dialog.isVisible () );
+            QCOMPARE ( dialog.result (), int ( preview ? QDialog::Rejected : QDialog::Accepted ) );
+        }
+    }
     void destinationsAndDuplicate ()
     {
         Fixture        f;
@@ -379,6 +423,12 @@ private slots:
         click ( panel, "playlistPublic" );
         snapshot ( panel, "publish" );
         QVERIFY ( submit->text ().contains ( "公开" ) );
+        auto* cancel = panel.findChild<QPushButton*> ( "playlistCancel" );
+        QVERIFY ( cancel && hasInk ( cancel, QColor ( "#f6faf8" ) ) );
+        QVERIFY ( hasInk ( submit, QColor ( "#092114" ) ) );
+        QVERIFY (
+            !submit->autoDefault () && submit->width () >= submit->sizeHint ().width () && panel.width () <= 390
+        );
         QCOMPARE ( f.prompts, 0 );
         panel.activateWindow ();
         QTRY_VERIFY ( panel.isActiveWindow () );
@@ -678,6 +728,7 @@ private slots:
         auto* field  = panel.findChild<QLineEdit*> ( "playlistName" );
         auto* button = panel.findChild<QPushButton*> ( "playlistSubmit" );
         QVERIFY ( field && button && !button->isEnabled () );
+        QVERIFY ( hasInk ( button, QColor ( "#929b98" ), QIcon::Disabled ) );
         field->setText ( "   " );
         QVERIFY ( !button->isEnabled () );
         field->setText ( "  清晨的海岸  " );

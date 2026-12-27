@@ -96,7 +96,7 @@ Windows 11 x64 可选当前用户安装包或便携 ZIP。便携版请完整解�
 Debian 13 amd64 下载 DEB 后，在下载目录运行以下命令。
 
 ```sh
-sudo apt install ./astralyrics_1.11.0_amd64.deb
+sudo apt install ./astralyrics_1.11.1_amd64.deb
 ```
 
 ## 许可

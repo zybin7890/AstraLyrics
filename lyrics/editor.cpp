@@ -4,7 +4,6 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QDialog>
-#include <QDialogButtonBox>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileDialog>
@@ -92,11 +91,13 @@ QString editorSource ( const Document& doc )
     }
     return doc.raw;
 }
-QPushButton* button ( const QString& icon, const QString& label, const QString& id = {} )
+QPushButton* button ( const QString& icon, const QString& label, const QString& id = {}, bool primary = false )
 {
-    auto* b = new QPushButton ( actionIcon ( icon ), label );
+    auto* b = new QPushButton ( primary ? dialogIcon ( icon ) : actionIcon ( icon ), label );
     b->setObjectName ( id );
     b->setAutoDefault ( false );
+    if ( primary )
+        b->setDefault ( true );
     b->setCursor ( Qt::PointingHandCursor );
     return b;
 }
@@ -249,8 +250,7 @@ void Window::showEditor ( int selected )
     auto* commands = new QHBoxLayout;
     auto* save     = button ( "save", QStringLiteral ( "另存原文" ), "editorSave" );
     auto* cancel   = button ( "x", QStringLiteral ( "取消" ) );
-    auto* apply    = button ( "check", QStringLiteral ( "在主窗口中应用" ), "editorApply" );
-    apply->setDefault ( true );
+    auto* apply    = button ( "check", QStringLiteral ( "在主窗口中应用" ), "editorApply", true );
     commands->addWidget ( save );
     commands->addStretch ();
     commands->addWidget ( cancel );
@@ -767,8 +767,7 @@ void Window::showFind ()
     auto* results = new QListWidget;
     layout->addWidget ( q );
     layout->addWidget ( results, 1 );
-    auto* jump = button ( "search", QStringLiteral ( "定位到选中行" ) );
-    jump->setDefault ( true );
+    auto* jump = button ( "search", QStringLiteral ( "定位到选中行" ), {}, true );
     layout->addWidget ( jump );
     auto search = [ & ]
     {

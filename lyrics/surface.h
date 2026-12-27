@@ -7,6 +7,8 @@
 #include <QSettings>
 #include <QSlider>
 
+class QDialog;
+class QDialogButtonBox;
 class QLineEdit;
 
 namespace Lyrics
@@ -37,7 +39,10 @@ void   drawCover ( QPainter& p, const QRectF& rect, const QImage& image, qreal r
 void   drawGlyph ( QPainter& p, const QString& name, const QRectF& rect, const QColor& color );
 void   applyPalette ();
 QIcon  actionIcon ( const QString& name );
+QIcon  dialogIcon ( const QString& name, const QColor& ink = QColor ( "#113c30" ) );
 void   enableSearchClear ( QLineEdit* field );
+
+QDialogButtonBox* dialogActions ( QDialog& dialog, const QString& ok );
 
 class Atmosphere
 {

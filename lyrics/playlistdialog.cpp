@@ -125,6 +125,15 @@ QPushButton* button ( QWidget* parent, const QString& id, const QString& text, c
     b->setCursor ( Qt::PointingHandCursor );
     return b;
 }
+void footerAction ( QPushButton* b, const QString& text, const QString& glyph, const char* ink )
+{
+    // Editing the title or filter also calls updateActions on every keystroke.
+    if ( b->text () == text && !b->icon ().isNull () )
+        return;
+    b->setText ( text );
+    b->setIconSize ( QSize ( 18, 18 ) );
+    b->setIcon ( dialogIcon ( glyph, QColor ( ink ) ) );
+}
 QLineEdit* field ( QWidget* parent, const QString& id, const QString& prompt )
 {
     auto* f = new QLineEdit ( parent );
@@ -412,7 +421,8 @@ void PlaylistDialog::updateActions ( bool showMessage )
     pages->setEnabled ( editable && !retry );
     switchPage->setEnabled ( editable && !retry );
     closeButton->setEnabled ( stage != State::Sending );
-    closeButton->setText ( done || uncertain || retry ? "完成" : "取消" );
+    const bool finish = done || uncertain || retry;
+    footerAction ( closeButton, finish ? "完成" : "取消", finish ? "check" : "x", "#f6faf8" );
     const auto uri       = selected ();
     bool       published = publish->isChecked ();
     if ( !creating () )
@@ -424,14 +434,19 @@ void PlaylistDialog::updateActions ( bool showMessage )
     const bool request   = writer->needsGrant ( published );
     submit->setEnabled ( done || ( editable && allowed && !duplicate ) );
     submit->setVisible ( !uncertain );
-    submit->setText (
+    footerAction (
+        submit,
         done                          ? "查看歌单"
         : stage == State::Sending     ? "正在提交…"
         : stage == State::Authorizing ? "等待授权…"
         : stage == State::Checking    ? "正在查重…"
         : retry                       ? "重试添加"
         : creating ()                 ? ( item.uri.isEmpty () ? "创建歌单" : "创建并添加" )
-                                      : "添加到歌单"
+                                      : "添加到歌单",
+        done    ? "folder-open"
+        : retry ? "refresh-cw"
+                : "check",
+        "#092114"
     );
     submit->setToolTip ( done ? "打开歌单" : QStringLiteral ( "确认    Ctrl+Enter" ) );
     if ( done || uncertain )
@@ -791,7 +806,7 @@ void PlaylistEditor::render ()
     form->setVisible ( operation == ItemAction::Remove || ( filled && !terminal ) );
     form->setEnabled ( writer->editable () );
     cancel->setEnabled ( stage != State::Sending );
-    cancel->setText ( terminal ? "关闭" : "取消" );
+    footerAction ( cancel, terminal ? "关闭" : "取消", "x", "#f6faf8" );
     submit->setVisible ( !terminal && ( filled || stage == State::Failed ) );
     updateActions ();
     if ( stage != State::Ready )
@@ -813,7 +828,7 @@ void PlaylistEditor::updateActions ()
     const auto stage = writer->state ();
     if ( !filled )
     {
-        submit->setText ( "重新读取" );
+        footerAction ( submit, "重新读取", "refresh-cw", "#092114" );
         submit->setEnabled ( stage == State::Failed );
         return;
     }
@@ -861,11 +876,14 @@ void PlaylistEditor::updateActions ()
     feedback->setText ( hint );
     feedback->setStyleSheet ( "color:#abc5b9;" );
     submit->setEnabled ( writer->editable () && valid );
-    submit->setText (
+    footerAction (
+        submit,
         stage == State::Authorizing ? "等待授权…"
         : stage == State::Checking  ? "正在核对…"
         : stage == State::Sending   ? "正在提交…"
-                                    : action
+                                    : action,
+        operation == ItemAction::Remove ? "trash-2" : "check",
+        operation == ItemAction::Remove ? "#361912" : "#092114"
     );
 }
 void PlaylistEditor::confirm ()

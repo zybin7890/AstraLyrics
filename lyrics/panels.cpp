@@ -38,16 +38,6 @@ QLabel* textLabel ( const QString& caption, int px = 14, QFont::Weight weight = 
     label->setWordWrap ( true );
     return label;
 }
-QDialogButtonBox* dialogActions ( QDialog& dialog, const QString& ok = QStringLiteral ( "应用" ) )
-{
-    auto* bar = new QDialogButtonBox ( QDialogButtonBox::Ok | QDialogButtonBox::Cancel );
-    bar->button ( QDialogButtonBox::Cancel )->setText ( QStringLiteral ( "取消" ) );
-    bar->button ( QDialogButtonBox::Ok )->setText ( ok );
-    bar->button ( QDialogButtonBox::Ok )->setDefault ( true );
-    QObject::connect ( bar, &QDialogButtonBox::accepted, &dialog, &QDialog::accept );
-    QObject::connect ( bar, &QDialogButtonBox::rejected, &dialog, &QDialog::reject );
-    return bar;
-}
 QCheckBox* check ( const QString& label, bool value )
 {
     auto* b = new QCheckBox ( label );
@@ -642,7 +632,7 @@ void Window::showPreferences ( int tab )
         13
     ) );
     tabs->setCurrentIndex ( qBound ( 0, tab, tabs->count () - 1 ) );
-    v->addWidget ( dialogActions ( dialog ) );
+    v->addWidget ( dialogActions ( dialog, QStringLiteral ( "应用" ) ) );
     if ( dialog.exec () != QDialog::Accepted )
         return;
     if ( font->currentFont ().family () != textFont ( 16, QFont::Normal, look.family ).family () )

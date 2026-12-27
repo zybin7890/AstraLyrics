@@ -238,6 +238,8 @@ void Window::showTiming ( int selected )
     bottom->addStretch ();
     auto* cancel = button ( bottom, "cancelTiming", QStringLiteral ( "取消" ) );
     auto* save   = button ( bottom, "applyTiming", QStringLiteral ( "应用" ) );
+    cancel->setIcon ( dialogIcon ( "x", QColor ( "#f6faf8" ) ) );
+    save->setIcon ( dialogIcon ( "check", QColor ( "#092114" ) ) );
     save->setDefault ( true );
     connect ( save, &QPushButton::clicked, &dialog, &QDialog::accept );
     connect ( cancel, &QPushButton::clicked, &dialog, &QDialog::reject );

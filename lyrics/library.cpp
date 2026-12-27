@@ -2815,12 +2815,7 @@ void Library::activateRow ( int row )
         auto* editor = new QPlainTextEdit ( item.text );
         editor->setReadOnly ( true );
         layout->addWidget ( editor );
-        auto* buttons = new QDialogButtonBox ( QDialogButtonBox::Cancel );
-        buttons->button ( QDialogButtonBox::Cancel )->setText ( QStringLiteral ( "取消" ) );
-        buttons->addButton ( QStringLiteral ( "在主窗口中应用" ), QDialogButtonBox::AcceptRole );
-        layout->addWidget ( buttons );
-        connect ( buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept );
-        connect ( buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject );
+        layout->addWidget ( dialogActions ( dialog, QStringLiteral ( "在主窗口中应用" ) ) );
         const QString identity = play.identity ();
         if ( dialog.exec () == QDialog::Accepted )
         {
