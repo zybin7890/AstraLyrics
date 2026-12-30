@@ -211,6 +211,20 @@ void drawGlyph ( QPainter& p, const QString& name, const QRectF& rect, const QCo
         }
         p.drawPath ( path );
     }
+    else if ( name == "lyrics" )
+    {
+        p.translate ( rect.topLeft () );
+        p.scale ( rect.width () / 24., rect.height () / 24. );
+        p.setPen ( QPen ( color, 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin ) );
+        p.drawLine ( 2, 5, 12, 5 );
+        p.drawLine ( 2, 11, 10, 11 );
+        p.drawLine ( 2, 17, 6, 17 );
+        p.drawLine ( 17, 17, 17, 3 );
+        p.drawLine ( 17, 3, 22, 5 );
+        p.setPen ( Qt::NoPen );
+        p.setBrush ( color );
+        p.drawEllipse ( QRectF ( 10, 14, 8, 7 ) );
+    }
     else if ( name == "play" || name == "pause" || name == "skip-forward" || name == "skip-back" )
     {
         p.setPen ( Qt::NoPen );

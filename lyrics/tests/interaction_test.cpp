@@ -2090,6 +2090,7 @@ private slots:
         main->transport ().seek ( 28500 );
         main->showSong ( false );
         QVERIFY ( component ( "spotifyLyrics" )->isVisible () );
+        QVERIFY ( component ( "spotifyLyrics" )->geometry ().right () < component ( "queue" )->x () );
         snapshot ( *main, "03-spotify" );
         click ( "spotifyLyrics" );
         QVERIFY ( component ( "library" )->isVisible () );
@@ -2171,6 +2172,18 @@ private slots:
         QTest::keyClick ( scroll->verticalScrollBar (), Qt::Key_End );
         QTRY_VERIFY ( !component ( "playlistItem0" )->visibleRegion ().isEmpty () );
         snapshot ( *main, "13-synthetic-shelves" );
+        main->resize ( 1600, 900 );
+        click ( "nowPanel" );
+        QTest::keyClick ( scroll->verticalScrollBar (), Qt::Key_Home );
+        QTRY_VERIFY ( !component ( "recentItem0" )->visibleRegion ().isEmpty () );
+        QVERIFY ( component ( "lyricsCanvas" )->isVisible () );
+        QVERIFY ( component ( "recentItem0" )->y () < component ( "homeCover" )->y () );
+        snapshot ( *main, "player" );
+        click ( "spotifyLyrics" );
+        QVERIFY ( !component ( "library" )->isVisible () );
+        click ( "spotifyLyrics" );
+        click ( "closePanel" );
+        main->resize ( 1150, 754 );
         service->recentReady ( {} );
         service->playlistsReady ( {} );
         QVERIFY ( !component ( "recentItem0" ) );

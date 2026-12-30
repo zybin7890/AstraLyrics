@@ -10,6 +10,7 @@
 #include <QFileInfo>
 #include <QTranslator>
 #ifdef Q_OS_WIN
+#include "spotifydesktop.h"
 // clang-format off
 #include <windows.h>
 #include <shellapi.h>
@@ -141,7 +142,13 @@ int main ( int argc, char** argv )
 #endif
     const auto path = AppStorage::configure ( appDir );
     QDir ().mkpath ( path );
-    Lyrics::Window window ( QDir ( path ).absoluteFilePath ( "preferences.ini" ) );
+    const auto preferences = QDir ( path ).absoluteFilePath ( "preferences.ini" );
+#ifdef Q_OS_WIN
+    if ( cli.positionalArguments ().isEmpty () && !cli.isSet ( "demo" ) && !cli.isSet ( "desktop" )
+         && !cli.isSet ( "island" ) && !cli.isSet ( "dock" ) )
+        return Lyrics::runSpotifyDesktop ( preferences );
+#endif
+    Lyrics::Window window ( preferences );
     window.begin ( cli.isSet ( "follow" ) ? QStringList () : cli.positionalArguments (), cli.isSet ( "demo" ) );
     if ( cli.isSet ( "desktop" ) )
         window.showFloating ( 0 );

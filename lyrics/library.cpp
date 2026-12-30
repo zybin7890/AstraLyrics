@@ -1394,7 +1394,13 @@ void Library::paintEvent ( QPaintEvent* )
     QPainter p ( this );
     if ( active == Page::Home )
     {
-        p.fillRect ( rect (), QColor ( look.light ? "#f8faf9" : "#171819" ) );
+        QLinearGradient header ( 0, 0, 0, qMin ( 320, height () ) );
+        header.setColorAt ( 0, QColor ( look.light ? "#dcecf8" : "#0c2846" ) );
+        header.setColorAt ( 1, QColor ( look.light ? "#f8faf9" : "#121212" ) );
+        p.setRenderHint ( QPainter::Antialiasing );
+        p.setPen ( Qt::NoPen );
+        p.setBrush ( header );
+        p.drawRoundedRect ( rect (), 9, 9 );
         return;
     }
     QLinearGradient sky ( 0, 0, 0, qMax ( 270, qRound ( height () * .84 ) ) );
@@ -1601,10 +1607,46 @@ void Library::layoutHome ()
     const int  bodyH   = embedded ? qMax ( 150, height () - headerH - toolsH )
                        : shelves  ? ( low ? 160 : 228 )
                                   : qMax ( 160, height () - headerH - toolsH );
-    const int  toolsY  = headerH + bodyH;
+    int toolsY = headerH + bodyH;
+    int  rowY  = embedded ? toolsY + toolsH : 18;
+    auto shelf = [ & ] ( QLabel* title, QPushButton* browse, const auto& items, bool recent )
+    {
+        const bool populated = !items.isEmpty ();
+        title->setVisible ( populated );
+        browse->setVisible ( populated );
+        if ( !populated )
+            return;
+        title->setGeometry ( margin, rowY, usable - 110, 32 );
+        browse->setGeometry ( right - 75, rowY, 75, 32 );
+        rowY += 42;
+        const int columns = recent ? qBound ( 1, usable / 190, 4 ) : qBound ( 2, usable / 158, 6 );
+        const int gap     = recent ? 10 : 5;
+        const int span    = ( usable - gap * ( columns - 1 ) ) / columns;
+        const int boxH    = recent ? 64 : span + 47;
+        const int visible = qMin ( int ( items.size () ), columns * ( recent ? 2 : 1 ) );
+        for ( int i = 0; i < items.size (); ++i )
+        {
+            auto* tile   = static_cast<MediaTile*> ( items[ i ] );
+            tile->bright = look.light;
+            tile->setVisible ( i < visible );
+            if ( i < visible )
+                tile->setGeometry (
+                    margin + ( i % columns ) * ( span + gap ),
+                    rowY + ( i / columns ) * ( boxH + gap ),
+                    span,
+                    boxH
+                );
+        }
+        rowY += ( ( visible + columns - 1 ) / columns ) * ( boxH + gap ) + 11;
+    };
+    shelf ( recentHeader, browseRecent, recentCards, true );
+    shelf ( collectionHeader, browseCollection, collectionCards, false );
+    // Keep live lyrics in view. With a separate player panel, lead with the library.
+    const int origin = !embedded && shelves ? rowY : 0;
+    toolsY += origin;
     homeTitle->setVisible ( !embedded );
-    homeTitle->setGeometry ( margin, 0, 112, headerH );
-    topRule->setGeometry ( margin, headerH - 1, usable, 1 );
+    homeTitle->setGeometry ( margin, origin, 112, headerH );
+    topRule->setGeometry ( margin, origin + headerH - 1, usable, 1 );
     bottomRule->setGeometry ( margin, toolsY, usable, 1 );
     reload->setVisible ( linked );
     int  edge      = right;
@@ -1612,7 +1654,7 @@ void Library::layoutHome ()
     {
         const int span = label ? button->fontMetrics ().horizontalAdvance ( button->text () ) + 48 : 37;
         edge -= span;
-        button->setGeometry ( edge, ( headerH - 38 ) / 2, span, 38 );
+        button->setGeometry ( edge, origin + ( headerH - 38 ) / 2, span, 38 );
         edge -= 3;
     };
     if ( linked )
@@ -1644,7 +1686,7 @@ void Library::layoutHome ()
         const int  size   = empty ? ( small ? 36 : 54 ) : ( small ? 49 : qBound ( 72, bodyH / 3, 146 ) );
         const int  titleH = small ? 29 : 38, gap = small ? 5 : 15, buttonsH = small ? 35 : 40;
         const int  blockH = size + gap + titleH + 24 + gap + buttonsH;
-        int        y      = headerH + ( bodyH - blockH ) / 2;
+        int        y      = origin + headerH + ( bodyH - blockH ) / 2;
         cover->setGeometry ( margin + ( usable - size ) / 2, y, size, size );
         y += size + gap;
         songTitle->setAlignment ( Qt::AlignCenter );
@@ -1669,40 +1711,8 @@ void Library::layoutHome ()
         command->setGeometry ( x, toolsY + ( toolsH - 38 ) / 2, span, 38 );
         x += span;
     }
-    int  rowY  = toolsY + toolsH;
-    auto shelf = [ & ] ( QLabel* title, QPushButton* browse, const auto& items, bool recent )
-    {
-        const bool populated = !items.isEmpty ();
-        title->setVisible ( populated );
-        browse->setVisible ( populated );
-        if ( !populated )
-            return;
-        title->setGeometry ( margin, rowY, usable - 110, 32 );
-        browse->setGeometry ( right - 75, rowY, 75, 32 );
-        rowY += 42;
-        const int columns = recent ? qBound ( 1, usable / 233, 4 ) : qBound ( 2, usable / 158, 6 );
-        const int gap     = recent ? 10 : 5;
-        const int span    = ( usable - gap * ( columns - 1 ) ) / columns;
-        const int boxH    = recent ? 64 : span + 47;
-        const int visible = qMin ( int ( items.size () ), columns * ( recent ? 2 : 1 ) );
-        for ( int i = 0; i < items.size (); ++i )
-        {
-            auto* tile   = static_cast<MediaTile*> ( items[ i ] );
-            tile->bright = look.light;
-            tile->setVisible ( i < visible );
-            if ( i < visible )
-                tile->setGeometry (
-                    margin + ( i % columns ) * ( span + gap ),
-                    rowY + ( i / columns ) * ( boxH + gap ),
-                    span,
-                    boxH
-                );
-        }
-        rowY += ( ( visible + columns - 1 ) / columns ) * ( boxH + gap ) + 11;
-    };
-    shelf ( recentHeader, browseRecent, recentCards, true );
-    shelf ( collectionHeader, browseCollection, collectionCards, false );
-    welcome->setMinimumHeight ( rowY );
+    welcome->setMinimumHeight ( embedded ? rowY : toolsY + toolsH );
+
 }
 
 void Library::refresh ()
@@ -1766,7 +1776,7 @@ void Library::refresh ()
                 painter,
                 "audio-lines",
                 QRectF ( 2, 2, 52, 52 ),
-                QColor ( look.light ? "#357260" : "#86b9a8" )
+                QColor ( look.light ? "#357260" : "#1ed760" )
             );
             painter.end ();
             cover->setIcon ( QIcon ( icon ) );

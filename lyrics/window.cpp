@@ -18,6 +18,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
@@ -529,7 +530,7 @@ void Window::setupControls ()
     auto* searchAction = globalSearch->addAction ( actionIcon ( "search" ), QLineEdit::LeadingPosition );
     connect ( searchAction, &QAction::triggered, this, &Window::focusSearch );
     globalSearch->setStyleSheet (
-        "QLineEdit { color:#fff; background:#222425; border:1px solid #303233; border-radius:7px; padding:2px "
+        "QLineEdit { color:#fff; background:#202020; border:1px solid #202020; border-radius:18px; padding:2px "
         "9px; } QLineEdit:hover { background:#282a2b; border-color:#525555; } QLineEdit:focus { border-color:#82bda9; }"
     );
     connect (
@@ -848,7 +849,7 @@ void Window::setupControls ()
     );
     caption = tool (
         "spotifyLyrics",
-        "mic",
+        "lyrics",
         {},
         QStringLiteral ( "显示或隐藏歌词\tCtrl+1" ),
         [ this ]
@@ -1509,7 +1510,7 @@ void Window::toggleSidebar ()
             showHome ();
         return;
     }
-    showSidebar = view != View::Home || !showSidebar;
+    showSidebar = view != View::Home || lyricsPanel.isEmpty ();
     prefs.setValue ( "mode/sidebar", showSidebar );
     if ( view != View::Home )
         showHome ();
@@ -1963,13 +1964,38 @@ bool Window::eventFilter ( QObject* object, QEvent* e )
             w->setCursor ( Qt::PointingHandCursor );
     }
 #ifdef Q_OS_WIN
-    if ( w && w->isWindow () && e->type () == QEvent::Show
+    if ( w && w->isWindow () && ( e->type () == QEvent::Show || e->type () == QEvent::WinIdChange )
          && ( qobject_cast<QDialog*> ( w ) || w->windowType () == Qt::Popup ) )
     {
-        const DWORD rounded = 2, dark = 1;
-        auto        hwnd = reinterpret_cast<HWND> ( w->winId () );
-        DwmSetWindowAttribute ( hwnd, 33, &rounded, sizeof ( rounded ) );
-        DwmSetWindowAttribute ( hwnd, 20, &dark, sizeof ( dark ) );
+        const auto wid = w->internalWinId ();
+        if ( wid )
+        {
+            const DWORD    rounded = 2, dark = 1;
+            const COLORREF border  = 0x0036302BU; // #2b3036
+            const COLORREF caption = 0x001C1917U; // #17191c
+            const COLORREF text    = 0x00F9F5F1U; // #f1f5f9
+            auto           hwnd    = reinterpret_cast<HWND> ( wid );
+            DwmSetWindowAttribute ( hwnd, 33, &rounded, sizeof ( rounded ) );
+            DwmSetWindowAttribute ( hwnd, 20, &dark, sizeof ( dark ) );
+            DwmSetWindowAttribute ( hwnd, 34, &border, sizeof ( border ) );
+            DwmSetWindowAttribute ( hwnd, 35, &caption, sizeof ( caption ) );
+            DwmSetWindowAttribute ( hwnd, 36, &text, sizeof ( text ) );
+        }
+        if ( e->type () == QEvent::Show && qobject_cast<QMessageBox*> ( w ) && w->styleSheet ().isEmpty () )
+        {
+            w->setStyleSheet ( QStringLiteral (
+                "QMessageBox { background:#17191c; color:#f1f5f9; }"
+                "QMessageBox QLabel { background:transparent; color:#e2e8f0; }"
+                "QMessageBox QPushButton { background:#23272c; color:#f1f5f9; border:1px solid #363c44; "
+                "border-radius:7px; padding:6px 16px; min-width:76px; min-height:28px; }"
+                "QMessageBox QPushButton:hover { background:#2d333a; border-color:#4b5563; }"
+                "QMessageBox QPushButton:pressed { background:#1c2024; }"
+                "QMessageBox QPushButton:default { background:#10b981; color:#062319; border-color:#10b981; "
+                "font-weight:600; }"
+                "QMessageBox QPushButton:default:hover { background:#34d399; }"
+                "QMessageBox QPushButton:disabled { background:#1d2126; color:#6b7280; border-color:#2a2f36; }"
+            ) );
+        }
     }
 #endif
     if ( !w || w->window () != this )
